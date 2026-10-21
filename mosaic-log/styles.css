@@ -564,7 +564,7 @@
   }
   /* 보이는 선택창은 디자인 탭과 같은 작은 채움 삼각형을 쓴다.
      본문 도구 모음의 ⋯ 메뉴와 화면에서 숨긴 상태 저장용 select는 제외한다. */
-  select:not([hidden]):not(.segmentedChoiceSource):not(.separatorInsertSelect) {
+  select:not([hidden]):not(.segmentedChoiceSource), #slotExportMenuBtn {
     -webkit-appearance: none;
     appearance: none;
     padding-right: 25px;
@@ -894,36 +894,42 @@
   }
   .presetRow button.secondary:hover { border-color: var(--ink-faint); background: var(--bg-field); }
 
-  /* 이름 바꾸기·키워드 치환: 같은 너비의 입력 줄 아래에 실행 버튼을 둔다. */
+  /* 출력 규칙: 입력·보조 조작·목록의 위계를 나누고, 목록은 얇은 행으로 표시한다. */
   #tabBody .nameReplaceRow {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     align-items: stretch;
   }
-  #tabBody .keywordRuleList { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+  #tabBody .keywordRuleList { display:flex; flex-direction:column; gap:0; margin-top:10px; }
   #tabBody .keywordRuleList:empty { display:none; }
-  #tabBody .keywordRuleItem { display:flex; align-items:center; gap:8px; min-height:36px; padding:6px 8px 6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg-panel); }
-  #tabBody .keywordRuleText { flex:1; min-width:0; overflow:hidden; color:var(--ink-soft); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
-  #tabBody .keywordRuleText b { color:var(--ink); font-weight:650; }
+  #tabBody .keywordRuleItem { display:flex; align-items:center; gap:4px; min-height:38px; padding:3px 0; border:0; background:transparent; }
+  #tabBody .keywordRuleItem + .keywordRuleItem { border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); }
+  #tabBody .keywordRuleText { display:grid; grid-template-columns:minmax(0,1fr) 12px minmax(0,1fr); align-items:center; gap:8px; flex:1; min-width:0; color:var(--help-ink-strong); font-size:11.5px; font-weight:400; }
+  #tabBody .keywordRuleText > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #tabBody .replacementRuleTo { color:var(--help-ink-strong); font-weight:400; }
+  #tabBody .replacementRuleArrow { color:color-mix(in srgb,var(--ink-faint) 80%,var(--bg-panel)); font-size:11px; font-weight:400; }
+  #tabBody .isEmptyResult { color:var(--help-ink-strong); font-weight:400; }
+  #tabBody .isRuleDisabled .keywordRuleText { opacity:0.55; }
+  #tabBody :is(#nameStatus, #keywordStatus):empty { display:none; }
   #tabBody .keywordUndoBtn {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
+    width: 26px;
     height: 28px;
     padding: 0;
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: var(--ink-faint);
-    font-size: 14px;
+    color: color-mix(in srgb,var(--ink-faint) 80%,var(--bg-panel));
+    font-size: 11px;
     line-height: 1;
   }
   #tabBody .keywordUndoBtn:hover {
     border: 0;
-    background: color-mix(in srgb, #a65f59 10%, var(--bg-panel));
+    background: color-mix(in srgb, #a65f59 6%, var(--bg-panel));
     color: #a65f59;
   }
   #tabBody .nameFieldGroup {
@@ -948,10 +954,11 @@
     font-size: 12px;
     line-height: 1;
   }
-  #tabBody #nameReplaceGroup .nameFieldGroup { row-gap: 3px; }
+  #tabBody .nameFieldGroup.isDeleteMode { grid-template-columns:minmax(0,1fr); }
+  #tabBody .nameFieldGroup [hidden], #tabBody #keywordAction { display:none; }
   #tabBody .nameQuickFill {
     display: flex;
-    grid-column: 3;
+    margin-right: auto;
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
@@ -979,7 +986,7 @@
     gap: 2px;
     width: 100%;
   }
-  #tabBody .nameActionGroup button {
+  #tabBody .nameActionGroup > button {
     width: auto;
     min-width: 50px;
     height: 26px;
@@ -999,7 +1006,7 @@
   #tabBody .nameActionGroup #keywordAddBtn {
     color: var(--accent);
   }
-  #tabBody .nameActionGroup button:hover:not(:disabled) {
+  #tabBody .nameActionGroup > button:hover:not(:disabled) {
     background: color-mix(in srgb,var(--ink) 5%,transparent);
     color: var(--ink);
   }
@@ -1008,15 +1015,31 @@
     background: color-mix(in srgb,var(--accent) 10%,transparent);
     color: var(--accent);
   }
-  #tabBody .nameActionGroup button:active:not(:disabled) {
+  #tabBody .nameActionGroup > button:active:not(:disabled) {
     background: color-mix(in srgb,var(--accent) 18%,transparent);
   }
-  #tabBody .nameActionGroup button:disabled {
+  #tabBody .nameActionGroup > button:disabled {
     background: transparent;
     color: var(--ink-faint);
     opacity: .45;
     cursor: default;
   }
+  #tabBody .replacementActionChoices { display:flex; align-items:center; gap:14px; margin-right:auto; }
+  #tabBody .replacementActionChoices button {
+    position:relative;
+    height:26px;
+    padding:0 2px;
+    border:0;
+    border-radius:0;
+    background:transparent;
+    color:var(--ink-faint);
+    font:inherit;
+    font-size:11px;
+    cursor:pointer;
+  }
+  #tabBody .replacementActionChoices button[aria-pressed="true"] { color:var(--accent); }
+  #tabBody .replacementActionChoices button[aria-pressed="true"]::after { content:""; position:absolute; right:2px; bottom:2px; left:2px; height:1px; background:currentColor; opacity:0.7; }
+  #tabBody .replacementActionChoices button:hover { color:var(--ink); }
   /* 문단 옵션은 항목별 선택 행으로 보여준다. */
   #paragraphSettingsGroup .paragraphCheckList { display:flex; flex-direction:column; gap:0; margin:0; }
   #paragraphSettingsGroup .paragraphCenterRows {
@@ -1240,59 +1263,13 @@
   }
   #bodyInputGroup > .foldBody > #bodyEditorToolbar button {
     min-height: 28px;
-    padding: 0 8px;
+    padding: 0 6px;
+    white-space: nowrap;
   }
   #bodyInputGroup > .foldBody > #bodyEditorToolbar button:hover {
     border-color: transparent;
     background: var(--bg-muted);
   }
-  #bodyEditorToolbar .separatorInsertSplit {
-    position: relative;
-    display: inline-flex;
-    align-items: stretch;
-    flex: none;
-    overflow: hidden;
-    border-radius: 6px;
-  }
-  #bodyInputGroup > .foldBody > #bodyEditorToolbar .separatorInsertSplit > button {
-    padding-right: 7px;
-    border-radius: 6px 0 0 6px;
-  }
-  #bodyEditorToolbar .separatorInsertSelect {
-    width: 24px;
-    min-width: 24px;
-    min-height: 28px;
-    padding: 0;
-    appearance: none;
-    border: 0;
-    border-radius: 0 6px 6px 0;
-    background: transparent;
-    color: transparent;
-    font-size: 0;
-    cursor: pointer;
-  }
-  #bodyEditorToolbar .separatorInsertSelect:hover { background: var(--bg-muted); }
-  #bodyEditorToolbar .separatorInsertSelect:focus-visible {
-    outline: 2px solid var(--ink-faint);
-    outline-offset: -2px;
-  }
-  #bodyEditorToolbar .separatorInsertSelect:disabled { cursor: default; opacity: .45; }
-  #bodyEditorToolbar .separatorInsertSelect option {
-    color: var(--ink);
-    font-size: 12px;
-  }
-  #bodyEditorToolbar .separatorInsertSplit::after {
-    content: '⋯';
-    position: absolute;
-    top: 50%;
-    right: 6px;
-    color: var(--ink-faint);
-    font-size: 15px;
-    line-height: 1;
-    pointer-events: none;
-    transform: translateY(-50%);
-  }
-  #bodyEditorToolbar .separatorInsertSplit:has(.separatorInsertSelect:disabled)::after { opacity: .45; }
 
   /* ---------- 본문 카운터 ---------- */
   .counterRow {
@@ -1446,6 +1423,29 @@
   #archiveDrawer .archiveFileRow { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-top:8px; }
   #archiveDrawer .archiveFileRow[hidden] { display:none; }
   #archiveDrawer .archiveFileRow button { width:100%; min-width:0; min-height:34px; padding:6px; }
+  #archiveDrawer .archiveBackupRow button { height:auto; white-space:normal; word-break:keep-all; line-height:1.4; }
+  #archiveDrawer #slotExportMenuBtn { padding-right:25px; }
+  .archiveExportDropdown { position:relative; min-width:0; }
+  .archiveExportMenu {
+    position:absolute; bottom:calc(100% + 4px); left:0; right:0; z-index:4;
+    display:grid; gap:2px; padding:4px; border:1px solid var(--line-strong);
+    border-radius:6px; background:var(--bg-panel); box-shadow:0 4px 14px rgba(35,32,28,.10);
+  }
+  .archiveExportMenu[hidden] { display:none; }
+  #archiveDrawer .archiveExportMenu button {
+    border:0; border-radius:4px; background:transparent; color:var(--ink-soft);
+    padding:7px 9px; text-align:left; font-size:11.5px;
+  }
+  #archiveDrawer .archiveExportMenu button:hover,
+  #archiveDrawer .archiveExportMenu button:focus-visible { background:var(--bg-muted); color:var(--ink); }
+  .archiveSelectionTools { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:12px; margin-top:8px; }
+  .archiveSelectionTools[hidden] { display:none; }
+  #archiveDrawer .archiveSelectionTools button {
+    min-height:28px; padding:3px 0; border:0; background:transparent; color:var(--ink-soft);
+    font-size:11.5px; font-weight:500; white-space:nowrap;
+  }
+  #archiveDrawer .archiveSelectionTools button:hover { color:var(--accent); }
+  #archiveDrawer .archiveSelectionTools button:disabled { color:var(--ink-faint); cursor:default; }
   .archiveListTools {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 104px;
@@ -1486,6 +1486,8 @@
     color: var(--ink-faint);
     font-size: 10.5px;
   }
+  #slotCount { min-width:0; overflow-wrap:anywhere; }
+  .archiveMetaActions { flex-shrink:0; }
   #slotExpandBtn {
     width: auto;
     min-height: 24px;
@@ -1641,7 +1643,8 @@
     padding: 0;
   }
   .cardEditorHead .autoExpandBtn[aria-pressed="false"] { color: var(--help-ink); }
-  .cardEditorHead .autoExpandIcon {
+  .cardEditorHead .autoExpandIcon,
+  .cardActionMenu .autoExpandIcon {
     width: 16px;
     height: 16px;
     fill: none;
@@ -1789,6 +1792,9 @@
   /* ---------- 카드별 입력 ---------- */
   #cardEditors { display: flex; flex-direction: column; gap: 14px; padding-top: 2px; }
   .cardEditor {
+    /* 헤더의 −·○부터 구분선까지: 버튼 28px 두 개 + 간격/제목 앞 여백 9px. */
+    --card-control-rail: 65px;
+    --card-control-gutter: 10px;
     position: relative;
     border: 1px solid var(--line-strong);
     border-radius: 9px;
@@ -1829,6 +1835,7 @@
     letter-spacing: 0.3px;
     color: var(--ink-soft);
     text-transform: uppercase;
+    white-space: nowrap;
   }
   .cardEditorHead .cardNum[data-position-link="true"] { cursor: pointer; }
   .cardEditorHead .cardNum[data-position-link="true"]:focus-visible {
@@ -1843,18 +1850,139 @@
     flex: none;
   }
   .cardEditorHead .fsBtn { font-size: 12px; }
-  .foldChk {
+  .cardEditorHead .cardPreviewFoldBtn {
+    flex: none;
+    min-height: 28px;
+    margin: 0;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--help-ink);
+    font-size: 10.5px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .cardEditorHead .cardPreviewFoldBtn[hidden] { display: none; }
+  .cardEditorHead .cardPreviewFoldBtn:hover { color: var(--accent); background: var(--bg-muted); }
+  .cardEditorHead .cardPreviewFoldBtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .cardEditorHead .cardMenuBtn { font-size: 19px; }
+  .cardEditor:not(.commentEditor) .cardEditorHead .cardMenuBtn[aria-expanded="true"] { color: var(--accent); background: var(--bg-muted); }
+  .cardActionMenu {
     display: flex;
     align-items: center;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel);
+  }
+  .cardActionMenu[hidden] { display: none; }
+  .cardActionMenu .arrowGroup {
+    position: relative;
+    flex: 0 0 var(--card-control-rail);
+    width: var(--card-control-rail);
+    justify-content: flex-start;
+    gap: 0;
+    margin-right: auto;
+  }
+  .cardActionMenu .cardBodyCenterBtn { margin-left: calc(var(--card-control-gutter) - 4px); }
+  .cardBodyCenterIcon { width: 12px; height: 12px; }
+  .cardActionMenu button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 28px;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 11px;
+    line-height: 1;
+  }
+  /* 미리보기 펼치기 추가 전 헤더 버튼의 28px 영역과 아이콘별 크기를 유지한다. */
+  .cardActionMenu .fsBtn { font-size: 12px; }
+  .cardActionIcon { display: grid; place-items: center; position: relative; width: 16px; height: 16px; font-size: inherit; font-weight: 400; line-height: 1; }
+  /* 복제 기호만 보정해 일반 버튼의 글자 크기 잠금과 28px 조작 영역은 유지한다. */
+  .cardActionMenu .duplicateCardBtn .cardActionIcon { font-size: 13px; }
+  .cardActionMenu button:hover, .cardActionMenu button:focus-visible, .cardActionMenu button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--bg-muted);
+  }
+  .cardActionMenu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .cardActionMenu .delCardBtn {
+    margin-left: 4px;
+    border-left: 1px solid var(--line);
+    border-radius: 0 5px 5px 0;
+  }
+  .cardActionMenu .delCardBtn:is(:hover, :focus-visible, :active) { color: #a7473f; background: #fff4f3; }
+  .foldChk {
+    --fold-check-fill: var(--accent);
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 28px;
     gap: 5px;
     font-size: 11px;
-    color: var(--ink-faint);
+    color: var(--help-ink-strong);
     cursor: pointer;
     user-select: none;
     white-space: nowrap;
     flex: none;
   }
-  .foldChk input { accent-color: var(--accent); cursor: pointer; width: 13px; height: 13px; margin: 0; }
+  /* 실제 checkbox가 라벨 전체를 덮는다. 클릭·키보드·접기 상태 처리는 그대로 사용한다. */
+  .foldChk .cardFoldChk {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .cardFoldCheck {
+    position: relative;
+    flex: 0 0 12px;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--line-strong);
+    background: transparent;
+    pointer-events: none;
+  }
+  .cardFoldCheck::after {
+    content: '';
+    display: none;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 3px;
+    height: 6px;
+    border: solid #fff;
+    border-width: 0 1.2px 1.2px 0;
+    transform: translate(-50%, -60%) rotate(45deg);
+  }
+  .foldChk .cardFoldChk:checked + .cardFoldCheck { background: var(--fold-check-fill); border-color: var(--fold-check-fill); }
+  .foldChk .cardFoldChk:checked + .cardFoldCheck::after { display: block; }
+  .foldChk .cardFoldChk:focus-visible + .cardFoldCheck { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .foldChk .cardFoldChk:disabled + .cardFoldCheck { opacity: 0.5; }
+  :root.uiNight .foldChk {
+    /* 밝은 야간 강조색에서도 흰 체크가 묻히지 않도록 같은 색조의 바탕을 눌러 준다. */
+    --fold-check-fill: color-mix(in srgb, var(--accent) 55%, var(--bg-panel));
+    color: var(--help-ink);
+  }
+  @media (forced-colors: active) {
+    .cardFoldCheck { forced-color-adjust: none; background: Canvas; border-color: ButtonText; }
+    .foldChk .cardFoldChk:checked + .cardFoldCheck { background: Highlight; border-color: Highlight; }
+    .foldChk .cardFoldChk:checked + .cardFoldCheck::after { border-color: HighlightText; }
+    .foldChk .cardFoldChk:focus-visible + .cardFoldCheck { outline-color: Highlight; }
+  }
   /* 헤더 아래 회색 줄 (서식 도구가 놓이는 자리) */
   .cardFoldRow {
     min-height: 38px;
@@ -1883,18 +2011,19 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 10px;
-    flex-wrap: nowrap;
-    margin: 0 2px 12px;
+    gap: 6px 8px;
+    flex-wrap: wrap;
+    margin: 0 2px 6px;
     padding: 0 2px;
   }
   .bodyEditorOptions .bodyEditorDesc {
-    flex: 1 1 auto;
-    min-width: 0;
+    flex: 1 0 auto;
     max-width: none;
     margin: 0;
     white-space: nowrap;
   }
+  .bodyEditorOptions .labInlineTools { flex-shrink: 0; gap: 2px; }
+  .bodyEditorOptions .labInlineTools button { padding: 3px 5px; white-space: nowrap; }
   .previewSyncFloat {
     position:fixed;
     right:20px;
@@ -1928,6 +2057,92 @@
     right:auto;
     left:20px;
   }
+  /* 카드별 버튼을 늘어놓지 않고 위치 연동 위의 한 입구에서 접기 카드를 찾는다. */
+  .previewCardNavigator {
+    position: fixed;
+    right: 20px;
+    bottom: 70px;
+    z-index: 46;
+    color: var(--ink-soft);
+    font-family: inherit;
+  }
+  .previewCardNavigator[hidden], .previewCardNavPanel[hidden] { display: none; }
+  #previewCardNavBtn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--bg-panel) 94%, transparent);
+    box-shadow: 0 5px 18px rgba(35,32,28,.13);
+    backdrop-filter: blur(8px);
+    color: var(--ink-faint);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  #previewCardNavBtn:hover, #previewCardNavBtn[aria-expanded="true"] { color: var(--accent); border-color: var(--line-strong); }
+  #previewCardNavBtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+  .previewCardNavHint {
+    position: absolute;
+    right: calc(100% + 8px);
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--bg-panel);
+    color: var(--ink-soft);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #previewCardNavBtn:hover .previewCardNavHint, #previewCardNavBtn:focus-visible .previewCardNavHint { opacity: 1; }
+  #previewCardNavBtn:focus-visible, #previewCardNavList button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .previewCardNavPanel {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: 280px;
+    max-width: calc(100vw - 24px);
+    max-height: min(360px, calc(100vh - 130px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--bg-panel);
+    box-shadow: 0 8px 28px rgba(35,32,28,.16);
+  }
+  .previewCardNavHeading { display: block; padding: 7px 8px; color: var(--help-ink); font-size: 10px; font-weight: 500; }
+  #previewCardNavList { list-style: none; margin: 0; padding: 0; }
+  #previewCardNavList button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 36px;
+    padding: 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 11.5px;
+    font-weight: 500;
+    text-align: left;
+  }
+  #previewCardNavList button:hover, #previewCardNavList button:focus-visible { background: var(--bg-muted); color: var(--accent); }
+  .previewCardNavTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .previewCardNavState { flex: none; color: var(--help-ink); font-size: 10px; font-weight: 400; }
+  #previewCardNavList button[data-open="true"] .previewCardNavState { color: var(--accent); }
+  body.layoutMirrored .previewCardNavigator { right: auto; left: 20px; }
+  body.layoutMirrored .previewCardNavPanel { right: auto; left: 0; }
+  body.layoutMirrored .previewCardNavHint { right: auto; left: calc(100% + 8px); }
+  body.previewFullscreen .previewCardNavigator { right: 20px; left: auto; bottom: 20px; }
+  body.previewFullscreen .previewCardNavPanel { right: 0; left: auto; }
+  body.previewFullscreen .previewCardNavHint { right: calc(100% + 8px); left: auto; }
+  #preview > details > summary { scroll-margin-top: 40px; }
   #fsHl .searchHit {
     display: inline;
     margin: 0;
@@ -2017,12 +2232,11 @@
     background:#fff4f3;
     color:#a7473f;
   }
-  .cardFoldGroup .delCardBtn,
   .commentEditor .cardEditorHead .delCardBtn { position: relative; }
-  .cardFoldGroup .delCardBtn::before,
-  .cardFoldGroup .delCardBtn::after,
   .commentEditor .cardEditorHead .delCardBtn::before,
-  .commentEditor .cardEditorHead .delCardBtn::after {
+  .commentEditor .cardEditorHead .delCardBtn::after,
+  .cardDeleteIcon::before,
+  .cardDeleteIcon::after {
     content: '';
     position: absolute;
     top: 50%;
@@ -2032,10 +2246,10 @@
     background: currentColor;
     pointer-events: none;
   }
-  .cardFoldGroup .delCardBtn::before,
-  .commentEditor .cardEditorHead .delCardBtn::before { transform: translate(-50%, -50%) rotate(45deg); }
-  .cardFoldGroup .delCardBtn::after,
-  .commentEditor .cardEditorHead .delCardBtn::after { transform: translate(-50%, -50%) rotate(-45deg); }
+  .commentEditor .cardEditorHead .delCardBtn::before,
+  .cardDeleteIcon::before { transform: translate(-50%, -50%) rotate(45deg); }
+  .commentEditor .cardEditorHead .delCardBtn::after,
+  .cardDeleteIcon::after { transform: translate(-50%, -50%) rotate(-45deg); }
   .commentEditor textarea {
     height:96px;
     min-height:96px;
@@ -2236,25 +2450,20 @@
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    gap: 15px;
-  }
-  /* 입력창을 접었을 때 보이는 본문 첫 줄 */
-  .cardPeek {
-    flex: 1;
-    min-width: 0;
-    font-size: 11.5px;
-    color: var(--ink-faint);
-    line-height: 1.5;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding-left: 2px;
+    gap: var(--card-control-gutter);
   }
   /* 접힌 카드는 살짝 눌러 앉은 느낌으로 구분 */
   .cardEditor.isCollapsed { background: #f7f6f4; }
-  .cardEditor.isCollapsed .cardToolRow { flex-wrap: wrap; gap: 6px; border-bottom: none; }
-  .cardEditor.isCollapsed .cardPeek { flex: 1 0 100%; order: 1; }
-  .cardFmtBar { display: inline-flex; gap: 0; flex: none; }
+  .cardEditor.isCollapsed > .cardToolRow { display: none; }
+  .cardEditor.isCollapsed .cardEditorHead { cursor: pointer; }
+  .cardEditor.isCollapsed .cardNum {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-transform: none;
+  }
+  .cardEditor.isCollapsed .headLeft > .miniCtl { flex-shrink: 0; }
+  .cardFmtBar { display: inline-flex; gap: 0; flex: 0 0 var(--card-control-rail); width: var(--card-control-rail); }
   .cardFoldGroup {
     display: flex;
     align-items: center;
@@ -2262,7 +2471,6 @@
     flex: 1 1 0;
     min-width: 0;
   }
-  .cardEditor.isCollapsed .cardFoldGroup { flex: 1 1 100%; order: 0; }
   .cardFmtBar .fmtBtn {
     width: 20px;
     height: 26px;
@@ -2280,7 +2488,7 @@
 
   /* 회색 줄의 접기 제목 입력 */
   .cardFoldGroup .foldTitleInput {
-    flex: 0 1 150px;
+    flex: 1 1 0;
     min-width: 0;
     height: 28px;
     min-height: 28px;
@@ -2292,28 +2500,10 @@
   }
   .cardFoldGroup .foldTitleInput:focus { border-color: var(--accent); background: #fff; }
   .cardToolRow.isTitleEditing { flex-wrap: nowrap; }
-  .cardToolRow.isTitleEditing .cardFmtBar,
-  .cardToolRow.isTitleEditing .cardPeek { display: none !important; }
+  .cardToolRow.isTitleEditing .cardFmtBar { display: none !important; }
   .cardToolRow.isTitleEditing .cardFoldGroup { flex: 1 1 0; min-width: 0; }
   .cardToolRow.isTitleEditing .foldTitleInput { flex: 1 1 0; min-width: 0; }
   .cardFoldGroup .foldChk { margin-left: auto; white-space: nowrap; }
-  .cardFoldGroup .delCardBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--help-ink);
-    font-size: 17px;
-    line-height: 1;
-  }
-  .cardFoldGroup .delCardBtn:hover { border-color: transparent; background: #fff4f3; color: #a7473f; }
-  .cardFoldGroup .duplicateCardBtn + .delCardBtn { margin-left: -6px; }
 
   /* 카드 이동 버튼은 하나의 분할 버튼처럼 보이게 묶음 */
   .arrowGroup {
@@ -2329,28 +2519,12 @@
   .cardEditor:not(.commentEditor) .cardEditorHead .miniCtl:hover {
     background: color-mix(in srgb, var(--ink) 5%, transparent);
   }
-  .cardEditor:not(.commentEditor) .cardEditorHead .autoExpandBtn[aria-pressed="true"] {
-    background: #f4f8f5;
-  }
   .cardEditor:not(.commentEditor) .cardEditorHead .visibilityCtl.isHidden {
     background: var(--bg-muted);
   }
   .cardEditor:not(.commentEditor) .cardEditorHead .headLeft,
   .cardEditor:not(.commentEditor) .cardEditorHead .headRight { gap: 2px; }
   .cardEditor:not(.commentEditor) .cardEditorHead .cardNum { margin-left: 5px; }
-  .cardEditor:not(.commentEditor) .cardEditorHead .autoExpandBtn {
-    min-width: 28px;
-    margin-left: 12px;
-    padding: 0;
-  }
-  .cardEditor:not(.commentEditor) .cardEditorHead .fsBtn { margin-left: -2px; }
-  .cardEditor:not(.commentEditor) .arrowGroup { gap: 0; }
-  .cardEditor:not(.commentEditor) .arrowGroup .miniCtl,
-  .cardEditor:not(.commentEditor) .arrowGroup .miniCtl:first-child,
-  .cardEditor:not(.commentEditor) .arrowGroup .miniCtl:last-child {
-    margin-left: 0;
-    border-radius: 6px;
-  }
   .commentEditor .cardEditorHead .headLeft,
   .commentEditor .cardEditorHead .headRight { gap: 2px; }
   .commentEditor .cardEditorHead .cardNum { margin-left: 5px; }
@@ -2372,7 +2546,8 @@
     padding-left: 10px;
   }
   .cardEditorHead .cardNum::before,
-  .cardEditorHead .autoExpandBtn::before {
+  .cardEditorHead .autoExpandBtn::before,
+  .cardActionMenu .arrowGroup::after {
     content: '';
     position: absolute;
     top: 50%;
@@ -2385,6 +2560,7 @@
   .cardEditorHead .cardNum::before { left: 0; }
   .cardEditorHead .autoExpandBtn { position: relative; }
   .cardEditorHead .autoExpandBtn::before { left: -7px; }
+  .cardActionMenu .arrowGroup::after { left: 100%; }
   .foldChk { width: auto; justify-content: flex-end; }
 
   /* 접기 카드 상태 표시 */
@@ -2600,6 +2776,14 @@
     line-height: 1;
   }
   #selToolbar button:hover { background: rgba(255,255,255,0.18); }
+  #selToolbar {
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  #selToolbar button { flex: 0 0 auto; }
   #blockToolbar button { width: auto; min-width: 44px; padding: 0 9px; font-size: 12px; }
   #blockToolbar button.separatorChoice {
     min-width: 30px;
@@ -2613,6 +2797,42 @@
   /* 이미 서식이 적용된 부분을 선택하면 해당 버튼이 선택 상태로 켜짐 (다시 누르면 해제) */
   #selToolbar button.active { background: var(--accent); color: #fff; }
   #selToolbar button.active:hover { background: var(--accent-hover); }
+  #selToolbar button[data-rule-action],
+  #selToolbar button[data-parallel-action] {
+    width:auto;
+    padding:0 9px;
+    font-size:12px;
+    white-space:nowrap;
+    word-break:keep-all;
+    overflow-wrap:normal;
+  }
+  #selToolbar button[hidden] { display:none; }
+  .previewRuleText { color:inherit; font:inherit; cursor:text; }
+  .previewRuleText:hover { text-decoration:underline dotted; text-underline-offset:3px; }
+  .previewRuleText[data-rule-excluded="true"]:hover { text-decoration-color:var(--help-ink); }
+  #outputRulePopover {
+    box-sizing:border-box;
+    position:fixed; z-index:65; max-width:min(320px, calc(100vw - 16px));
+    max-height:calc(100vh - 16px); overflow-y:auto;
+    padding:6px; border:1px solid var(--line); border-radius:8px;
+    background:var(--bg-panel); color:var(--ink); box-shadow:0 4px 16px rgba(0,0,0,.16);
+    font-size:12px; line-height:1.5;
+  }
+  #outputRulePopover[hidden] { display:none; }
+  body.previewFullscreen :is(#selToolbar, #outputRulePopover) { z-index:72; }
+  .outputRuleChoice { display:flex; align-items:center; gap:14px; padding:5px 7px; }
+  .outputRuleChoice span { min-width:0; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .outputRuleChoice button { flex:none; padding:5px 7px; color:var(--accent); background:none; border:0; font:inherit; }
+  .outputRuleChoice button:hover { background:var(--bg-muted); }
+  .previewRuleDeletion {
+    position:absolute; z-index:8; width:24px; height:24px; padding:0;
+    border:0; background:transparent; color:var(--help-ink); font-size:17px; line-height:24px;
+    opacity:0; transition:opacity .12s; pointer-events:auto;
+  }
+  .previewRuleDeletion.isVisible, .previewRuleDeletion:hover, .previewRuleDeletion:focus-visible { opacity:.7; }
+  .previewRuleDeletion:focus-visible { outline:1px solid var(--accent); outline-offset:1px; }
+  @media (hover:none) { .previewRuleDeletion { opacity:.55; } }
+  @media (prefers-reduced-motion:reduce) { .previewRuleDeletion { transition:none; } }
 
   /* ---------- 되돌리기 토스트 ---------- */
   #undoToast {
@@ -2989,6 +3209,7 @@
     min-width: 0;
   }
   #previewToolbar {
+    --preview-toolbar-flow-margin: 10px;
     position: relative;
     left: 50%;
     display: flex;
@@ -3000,28 +3221,117 @@
     margin-bottom: 10px;
     transform: translateX(-50%);
   }
+  #previewToolbar:not(.previewToolbarStacked) { column-gap: 8px; }
+  #previewToolbarAnchor { height: 0; }
+  .previewToolbarHandle {
+    position: fixed;
+    z-index: 61;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 80px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--line-strong);
+    transform: translateX(-50%);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .previewToolbarHandle[hidden] { display: none; }
+  .previewToolbarHandle:active:not(:disabled) { transform: translateX(-50%); }
+  .previewToolbarHandleLine {
+    width: 32px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    transition: color .12s ease;
+  }
+  .previewToolbarHandle:hover,
+  .previewToolbarHandle:focus-visible,
+  .previewToolbarHandle[aria-expanded="true"] { color: var(--accent); }
+  .previewToolbarHandle:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -4px;
+    border-radius: 5px;
+  }
+  #previewToolbar.previewToolbarRevealed {
+    position: fixed;
+    top: var(--preview-reveal-top);
+    left: var(--preview-reveal-left);
+    z-index: 60;
+    width: var(--preview-reveal-width);
+    margin-bottom: 0;
+    padding: 6px 20px;
+    background: var(--bg-app);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, .025);
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition: opacity .16s ease, transform .16s ease;
+  }
+  /* 떠 있는 도구모음만 가볍게 반응한다. 버튼 크기·활성 밑줄·포커스 윤곽은 유지한다. */
+  #previewToolbar.previewToolbarRevealed button:not(:disabled):is(:hover, :focus-visible) {
+    color: var(--accent);
+  }
+  #previewToolbar.previewToolbarRevealed :is(.widthToggle button, .previewFullscreenBtn, .layoutMirrorBtn):not(:disabled):is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--accent) 5%, var(--bg-app));
+  }
+  #previewToolbar.previewToolbarRevealed:is(.previewToolbarEntering, .previewToolbarClosing) {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  #previewToolbar.previewToolbarRevealed.previewToolbarEntering { transition: none; }
+  #previewToolbar.previewToolbarRevealed.previewToolbarClosing { pointer-events: none; }
+  @media (max-width: 560px) {
+    #previewToolbar.previewToolbarRevealed { padding-left: 12px; padding-right: 12px; }
+  }
+  @media (hover: none), (pointer: coarse) {
+    .previewToolbarHandle { height: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #previewToolbar.previewToolbarRevealed { transition: none; }
+    .previewToolbarHandleLine { transition: none; }
+  }
+  #previewToolbar:not(.previewToolbarStacked) .previewTools {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
   #previewToolbar.previewToolbarStacked {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 30px 30px;
+    grid-template-areas: "label view" "fold style";
     column-gap: 8px;
     row-gap: 6px;
   }
-  #previewToolbar.previewToolbarStacked .previewHeaderLeft { order: 0; }
+  #previewToolbar.previewToolbarStacked .previewHeaderLeft { display: contents; }
   #previewToolbar.previewToolbarStacked .previewTools { display: contents; }
+  #previewToolbar.previewToolbarStacked #previewLabel { grid-area: label; }
+  #previewToolbar.previewToolbarStacked .previewFoldControls { grid-area: fold; margin-left: 0; }
   #previewToolbar.previewToolbarStacked .previewViewControls {
-    order: 1;
-    margin-left: auto;
+    grid-area: view;
+    justify-self: end;
+    margin-left: 0;
   }
   #previewToolbar.previewToolbarStacked .previewStyleControls {
-    order: 2;
-    flex: 0 0 100%;
-    justify-content: flex-end;
-    flex-wrap: wrap;
+    grid-area: style;
+    justify-content: safe flex-end;
   }
+  #previewToolbar.previewToolbarStacked :is(.previewViewControls, .previewStyleControls) {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #previewToolbar.previewToolbarStacked :is(.previewViewControls, .previewStyleControls)::-webkit-scrollbar { display: none; }
+  #previewToolbar.previewToolbarStacked :is(.previewViewControls, .previewStyleControls) > * { flex-shrink: 0; }
   #previewToolbar.previewToolbarStacked .previewStyleDivider { display: none; }
   .previewHeaderLeft {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 18px;
     flex: 0 0 auto;
   }
   #previewLabel {
@@ -3034,6 +3344,16 @@
     letter-spacing: 0;
     color: var(--ink-soft);
   }
+  .previewFoldControls {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .previewFoldControls[hidden] { display: none; }
+  .previewFoldControls button:focus-visible { color: var(--accent); }
+  .previewFoldControls button:disabled { opacity: .55; cursor: default; }
+  .previewFoldControls button:disabled:hover { color: color-mix(in srgb, var(--ink-faint) 88%, transparent); }
   .widthToggle { display: inline-flex; }
   .widthToggle button {
     font-size: 11.5px;
@@ -3110,6 +3430,7 @@
   }
   body.previewFullscreen #previewArea.previewArcaDark .previewStyleToggle { color:#858a91; }
   body.previewFullscreen #previewArea.previewArcaDark .previewStyleToggle:hover { color:#c5c8cc; }
+  body.previewFullscreen #previewArea.previewArcaDark .previewFoldControls button:disabled:hover { color:#858a91; }
   body.previewFullscreen #previewArea.previewArcaDark .previewStyleToggle[aria-pressed="true"]::after { background:#93b6a1; }
   body.previewFullscreen #previewArea.previewArcaDark .previewStyleDivider { background:#484b50; }
   body.previewFullscreen #previewArea.previewArcaDark .previewFullscreenBtn,
@@ -3329,13 +3650,14 @@
   #preview [data-preview-direct-edit="true"]:focus {
     outline: 2px solid color-mix(in srgb, var(--ink-faint) 64%, transparent);
     background-color: color-mix(in srgb, var(--ink) 5%, transparent);
-    caret-color: var(--ink);
+    /* 앱 테마 대신 편집 위치의 글자색을 따라 어두운 카드·병행 번역에서도 보이게 한다. */
+    caret-color: currentColor;
   }
   #preview [data-preview-direct-edit="true"][data-preview-edit-changed="true"]:focus {
     outline-color: var(--accent);
     background-color: color-mix(in srgb, var(--accent) 10%, transparent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
-    caret-color: var(--accent);
+    caret-color: currentColor;
   }
   /* 왼쪽 설정·본문 입력 중에는 미리보기의 편집용 경계를 완전히 감춘다. */
   body.sidebarFieldActive #preview [data-preview-direct-edit="true"] {
@@ -3563,6 +3885,7 @@
     display: none;
   }
   /* 표지 탭의 단일 선택은 문단 설정과 같은 텍스트·밑줄 방식으로 통일한다. */
+  #parallelTranslationGroup .segmentedChoice,
   #tabCover .settingsForm .segmentedChoice {
     grid-column: 2;
     display: flex;
@@ -3601,6 +3924,8 @@
     [data-control="profilePlacement"]
   ) > button:first-child { grid-column: 2; }
   #tabCover #profileTextPositionRow[hidden] { display: none; }
+  #tabCover #titleTextPositionRow[hidden] { display: none; }
+  #parallelTranslationGroup .segmentedChoice button,
   #tabCover .settingsForm .segmentedChoice button {
     position: relative;
     width: auto;
@@ -3619,6 +3944,7 @@
     white-space: nowrap;
     cursor: pointer;
   }
+  #parallelTranslationGroup .segmentedChoice button::after,
   #tabCover .settingsForm .segmentedChoice button::after {
     content: "";
     position: absolute;
@@ -3631,28 +3957,34 @@
     transform: scaleX(.45);
     transition: opacity .16s ease, transform .16s ease;
   }
+  #parallelTranslationGroup .segmentedChoice button:hover:not(:disabled),
   #tabCover .settingsForm .segmentedChoice button:hover:not(:disabled) {
     background: transparent;
     color: var(--ink);
   }
+  #parallelTranslationGroup .segmentedChoice button[aria-pressed="true"],
   #tabCover .settingsForm .segmentedChoice button[aria-pressed="true"] {
     background: transparent;
     color: var(--accent);
   }
+  #parallelTranslationGroup .segmentedChoice button[aria-pressed="true"]::after,
   #tabCover .settingsForm .segmentedChoice button[aria-pressed="true"]::after {
     opacity: .72;
     transform: scaleX(1);
   }
+  #parallelTranslationGroup .segmentedChoice button:focus-visible,
   #tabCover .settingsForm .segmentedChoice button:focus-visible {
     outline: 2px solid color-mix(in srgb,var(--accent) 52%,transparent);
     outline-offset: 2px;
     border-radius: 3px;
   }
+  #parallelTranslationGroup .segmentedChoice button:disabled,
   #tabCover .settingsForm .segmentedChoice button:disabled {
     background: transparent;
     color: var(--ink-faint);
     cursor: default;
   }
+  #parallelTranslationGroup .segmentedChoice button[aria-pressed="true"]:disabled,
   #tabCover .settingsForm .segmentedChoice button[aria-pressed="true"]:disabled {
     background: transparent;
     color: var(--accent);
@@ -3773,8 +4105,8 @@
   #tabDesign .advancedDesignGroup .row[data-hr-control].isUnavailable { cursor: not-allowed; }
   #tabDesign .advancedDesignGroup .row[data-hr-control].isUnavailable .rangeEditor { pointer-events: none; }
   #tabDesign .advancedDesignGroup .shapeChoice button:disabled { cursor: not-allowed; }
-  #tabDesign :is(.advancedRadiusRow, .advancedDividerLengthRow, .advancedLayoutOnlyRow, .advancedProfileTopOnlyRow, #foldAutoNumberStyleRow, #cardTitleOrnamentOpacityRow).isUnavailable { opacity: .42; filter: grayscale(1); }
-  #tabDesign :is(.advancedRadiusRow, .advancedDividerLengthRow, .advancedLayoutOnlyRow, .advancedProfileTopOnlyRow).isUnavailable input { cursor: not-allowed; }
+  #tabDesign :is(.advancedRadiusRow, .advancedDividerLengthRow, .advancedProfileTopOnlyRow, #foldAutoNumberStyleRow, #cardTitleOrnamentOpacityRow).isUnavailable { opacity: .42; filter: grayscale(1); }
+  #tabDesign :is(.advancedRadiusRow, .advancedDividerLengthRow, .advancedProfileTopOnlyRow).isUnavailable input { cursor: not-allowed; }
   #tabDesign #foldAutoNumberStyleRow.isUnavailable button { cursor: not-allowed; }
   #tabDesign #cardTitleOrnamentOpacityRow.isUnavailable input { cursor: not-allowed; }
   #tabDesign .advancedDesignGroup #creditAppearancePanel.isUnavailable {
@@ -3903,6 +4235,7 @@
     color:var(--ink);
   }
   #tabBody .bodyFold[open] > summary.foldHead { margin-bottom:14px; }
+  #tabBody #bodyInputGroup[open] > summary.foldHead { margin-bottom:8px; }
   #tabBody .bodyFold .bodyFoldTitle {
     flex:0 0 auto;
     font-size:14px;
@@ -3976,6 +4309,13 @@
     margin: 0;
     border-top: 1px solid var(--line);
   }
+  /* 기본 2인 내부와 NPC끼리는 같은 묶음임을 파선으로 표시하고,
+     기본 2인 묶음과 첫 NPC 사이의 경계는 기존 실선을 유지한다. */
+  #profileEntityEditors > [data-profile-key="bot"] + [data-profile-key="user"],
+  #profileEntityEditors > [data-profile-key="user"] + [data-profile-key="bot"],
+  #profileEntityEditors > [data-profile-key^="extra"] + [data-profile-key^="extra"] {
+    border-top-style: dashed;
+  }
   #profileGroup .profileSubHead {
     display: flex;
     align-items: center;
@@ -3995,7 +4335,7 @@
     font-size: 12.5px;
     font-weight: 750;
   }
-  #profileExtraEditors .profileSubTitle {
+  #profileEntityEditors [data-profile-key^="extra"] .profileSubTitle {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -4034,7 +4374,7 @@
   #profileGroup .profileSubFold[open] > .profileSubHead .profileSubActions + .profileSubArrow {
     margin-left: 0;
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -4043,7 +4383,7 @@
     min-height: 32px;
     justify-content: center;
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch input {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch input {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -4052,7 +4392,7 @@
     clip: rect(0 0 0 0);
     clip-path: inset(50%);
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitchTrack {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitchTrack {
     position: relative;
     width: 28px;
     height: 16px;
@@ -4061,7 +4401,7 @@
     background: var(--bg-field);
     transition: border-color .14s ease, background .14s ease;
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitchTrack::after {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitchTrack::after {
     content: '';
     position: absolute;
     top: 2px;
@@ -4079,23 +4419,23 @@
     border-color: color-mix(in srgb, var(--accent) 20%, var(--bg-panel));
     background: color-mix(in srgb, var(--accent) 6%, var(--bg-panel));
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack::after {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack::after {
     transform: translateX(12px);
   }
   :is(#tabCover > .coverFold,#tabDesign > .advancedDesignGroup) > summary.foldHead .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack::after {
     background: color-mix(in srgb, var(--accent) 76%, white);
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch input:focus-visible + .coverVisibilitySwitchTrack {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch input:focus-visible + .coverVisibilitySwitchTrack {
     outline: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
     outline-offset: 2px;
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch:has(input:disabled) { cursor: default; }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch input:disabled + .coverVisibilitySwitchTrack {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch:has(input:disabled) { cursor: default; }
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch input:disabled + .coverVisibilitySwitchTrack {
     border-color: color-mix(in srgb, var(--line-strong) 70%, var(--bg-field));
     background: var(--bg-muted);
     opacity: .52;
   }
-  :is(#tabCover,#tabDesign) .coverVisibilitySwitch input:disabled + .coverVisibilitySwitchTrack::after {
+  :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitch input:disabled + .coverVisibilitySwitchTrack::after {
     background: color-mix(in srgb, var(--ink-faint) 58%, var(--bg-field));
   }
   #tabCover .imageBackgroundToggleRow.isUnavailable {
@@ -4103,19 +4443,19 @@
     filter: grayscale(1);
   }
   #tabCover .imageBackgroundToggleRow.isUnavailable label { cursor: not-allowed; }
-  /* 프로필 하위 스위치는 트랙 대비를 낮추고 ON 손잡이만 밝게 구분한다. */
-  #profileGroup .profileSubActions .coverVisibilitySwitch input:not(:checked):not(:disabled) + .coverVisibilitySwitchTrack {
+  /* 프로필·출력 규칙 스위치는 트랙 대비를 낮추고 ON 손잡이만 밝게 구분한다. */
+  :is(#profileGroup .profileSubActions,#tabBody .keywordRuleList) .coverVisibilitySwitch input:not(:checked):not(:disabled) + .coverVisibilitySwitchTrack {
     border-color: color-mix(in srgb, var(--line-strong) 55%, var(--bg-field));
     background: color-mix(in srgb, var(--bg-muted) 55%, var(--bg-field));
   }
-  #profileGroup .profileSubActions .coverVisibilitySwitch input:not(:checked):not(:disabled) + .coverVisibilitySwitchTrack::after {
+  :is(#profileGroup .profileSubActions,#tabBody .keywordRuleList) .coverVisibilitySwitch input:not(:checked):not(:disabled) + .coverVisibilitySwitchTrack::after {
     background: color-mix(in srgb, var(--ink-faint) 52%, var(--bg-field));
   }
-  #profileGroup .profileSubActions .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack {
+  :is(#profileGroup .profileSubActions,#tabBody .keywordRuleList) .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack {
     border-color: color-mix(in srgb, var(--accent) 11%, var(--bg-field));
     background: color-mix(in srgb, var(--accent) 4%, var(--bg-field));
   }
-  #profileGroup .profileSubActions .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack::after {
+  :is(#profileGroup .profileSubActions,#tabBody .keywordRuleList) .coverVisibilitySwitch input:checked + .coverVisibilitySwitchTrack::after {
     background: color-mix(in srgb, var(--accent) 68%, white);
   }
   :is(#profileGroup, #advancedDesignGroup) .profileResetIconBtn {
@@ -4134,10 +4474,22 @@
     background: var(--bg-muted);
     color: #a65f59;
   }
+  #profileGroup .profileSubActions .profileResetIconBtn {
+    width: 24px;
+    height: 26px;
+    color: color-mix(in srgb, var(--ink-faint) 48%, transparent);
+    font-size: 12px;
+    opacity: .72;
+  }
+  #profileGroup .profileSubActions .profileResetIconBtn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg-muted) 72%, transparent);
+    color: color-mix(in srgb, #a65f59 72%, var(--ink-faint));
+    opacity: .92;
+  }
   :is(#profileGroup, #advancedDesignGroup) .profileResetIconBtn:disabled { cursor: default; }
   #profileGroup .profileSubActions .profileResetIconBtn:disabled { opacity: .4; }
   #profileGroup .profileSubFold[hidden] { display: none !important; }
-  #profileGroup .profileSubActions :is(.profileMoveBtn, .profileRemoveBtn) {
+  #profileGroup :is(.profileMoveBtn, .profileRemoveBtn) {
     width: 24px;
     height: 30px;
     padding: 0;
@@ -4148,9 +4500,31 @@
     font-size: 14px;
     cursor: pointer;
   }
-  #profileGroup .profileSubActions :is(.profileMoveBtn, .profileRemoveBtn):hover:not(:disabled) {
+  #profileGroup .profileMoveBtn {
+    width: 20px;
+    height: 26px;
+    font-size: 12px;
+  }
+  #profileGroup .profileRemoveBtn {
+    flex: 0 0 16px;
+    width: 16px;
+    height: 20px;
+    margin-right: -5px;
+    border-radius: 4px;
+    color: color-mix(in srgb, var(--ink-faint) 48%, transparent);
+    font-size: 10px;
+    font-weight: 400;
+    opacity: .58;
+    transition: color .14s ease, background .14s ease, opacity .14s ease;
+  }
+  #profileGroup .profileMoveBtn:hover:not(:disabled) {
     background: var(--bg-muted);
     color: var(--accent);
+  }
+  #profileGroup .profileRemoveBtn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg-muted) 58%, transparent);
+    color: color-mix(in srgb, #a65f59 62%, var(--ink-faint));
+    opacity: .82;
   }
   #profileGroup .profileSubActions .profileMoveBtn:disabled { opacity: .3; cursor: default; }
   #profileGroup .profileAddBtn {
@@ -4168,8 +4542,8 @@
   }
   #profileGroup .profileAddBtn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
   #profileGroup .profileAddBtn:disabled { opacity: .4; cursor: default; }
-  #tabDesign .advancedDesignGroup.isAdvancedInactive > summary.foldHead #advancedResetBtn {
-    color: var(--advanced-off-ink);
+  #tabDesign .advancedDesignGroup .profileResetIconBtn:disabled {
+    display: none;
   }
   #profileGroup .profileSubBody.isEntityDisabled { opacity: .46; }
   /* 상위 프로필과 하위 항목의 흐림이 중복되지 않도록 한다. */
@@ -4826,11 +5200,14 @@
     .editorToolbar .tbGroup { flex: none; }
     #previewArea,
     body.layoutMirrored #previewArea { padding: 22px 48px 52px 12px; }
-    #previewToolbar { margin-bottom: 8px; }
+    #previewToolbar { --preview-toolbar-flow-margin: 8px; margin-bottom: 8px; }
     #preview { filter: drop-shadow(0 2px 8px rgba(0,0,0,0.045)); }
     #sidebarResizer { display: none; }
     .layoutMirrorBtn { display:none; }
     body.layoutMirrored .previewSyncFloat { left:auto; right:12px; }
+    .previewCardNavigator, body.layoutMirrored .previewCardNavigator { left: auto; right: 12px; }
+    .previewCardNavPanel, body.layoutMirrored .previewCardNavPanel { left: auto; right: 0; }
+    .previewCardNavHint, body.layoutMirrored .previewCardNavHint { left: auto; right: calc(100% + 8px); }
     #undoToast {
       left: 50%;
       bottom: 14px;
@@ -4841,6 +5218,8 @@
   }
 
   @media (max-width: 560px) {
+    /* 작은 화면의 헤더 버튼 36px 두 개에도 같은 구분선 기준을 적용한다. */
+    .cardEditor { --card-control-rail: 81px; }
     #sidebar { padding: 0 12px 24px; }
     #sidebarTop { margin: 0 -12px; padding: 13px 12px 0; }
     #sidebar h1 { font-size: 21px; }
@@ -4859,13 +5238,15 @@
     .cardEditor textarea { min-height: 210px; padding: 12px; font-size: 13px; }
     .cardToolRow { flex-wrap: wrap; }
     .cardFoldGroup { flex: 1 1 230px; justify-content: flex-end; }
-    .cardFoldGroup .foldTitleInput { flex: 1 1 110px; }
+    .cardFoldGroup .foldTitleInput { flex: 1 1 0; }
     #previewToolbar { align-items: flex-start; gap: 6px; }
     .previewTools { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
     .previewStyleControls { gap: 10px; }
     .previewStyleDivider { display:none; }
     .previewThemeToggle button { min-width: 42px; padding-left: 7px; padding-right: 7px; }
     .previewSyncFloat { right:12px; bottom:12px; }
+    .previewCardNavigator { bottom: 62px; }
+    body.previewFullscreen .previewCardNavigator { right: 12px; bottom: 12px; }
     body.previewFullscreen #previewArea { padding:16px 16px 40px; }
     body.previewFullscreen #previewToolbar { width:calc(100vw - 32px); }
     .widthToggle button { padding: 0 9px; font-size: 11px; }
@@ -5059,29 +5440,6 @@
   .preflightIssue:hover { color: var(--ink); }
   .preflightIssue[data-severity="error"] { box-shadow: inset 2px 0 #a55349; }
   .preflightIssue[data-severity="warn"] { box-shadow: inset 2px 0 #b39b61; }
-
-  .cardFoldGroup .duplicateCardBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    position: relative;
-    width: 28px;
-    height: 28px;
-    margin-left: 8px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--ink-faint);
-    font-size: 14px;
-    line-height: 1;
-  }
-  .cardFoldGroup .duplicateCardBtn:hover {
-    border-color: transparent;
-    background: var(--bg-field);
-    color: var(--ink-soft);
-  }
 
   body.labFocus #sidebarTop,
   body.labFocus #tabCover,
@@ -5420,6 +5778,32 @@
   #tabDesign :is(.typographyGroup, .advancedDesignGroup) .typographySubsectionBody { padding: 4px 0 1px; }
   #tabDesign .typographyGroup .typographySubsectionBody > .row { margin-bottom: 2px; }
   #tabDesign .typographyGroup .typographySubsectionBody > .row:last-child { margin-bottom: 0; }
+  #tabDesign #parallelTranslationOptions { margin-top:0; }
+  #tabDesign #parallelTranslationOptions[hidden] { display:none; }
+  /* 구분선 없이 같은 행 간격을 쓰고, 아래 선택지는 오른쪽에 모은다. */
+  #tabDesign #parallelTranslationGroup .row { min-height:var(--control-h); margin-bottom:4px; }
+  #tabDesign #parallelTranslationGroup .parallelScopeRow {
+    min-height:var(--control-h);
+    margin-top:12px;
+    margin-bottom:4px;
+    padding-bottom:0;
+    border-bottom:0;
+  }
+  #preview .previewParallelText { cursor:text; }
+  #tabDesign #parallelTranslationOptions > .row:last-child { margin-bottom:0; }
+  /* 오른쪽의 같은 두 열에 글자 중심을 맞추고, 밑줄은 글자 폭을 유지한다. */
+  #tabDesign #parallelTranslationGroup :is(.parallelScopeChoices, .segmentedChoice) {
+    grid-column:2 / -1;
+    display:grid;
+    grid-template-columns:repeat(2, minmax(0, 1fr));
+    align-items:center;
+    justify-items:center;
+    justify-self:end;
+    width:126px;
+    max-width:100%;
+    height:var(--control-h);
+    gap:14px;
+  }
   #tabDesign .typographyGroup .titleStyleRow {
     grid-template-columns: 80px minmax(0, 1fr) var(--design-value-width) auto;
     column-gap: 10px;
@@ -5685,6 +6069,7 @@
   #sidebar button:where(.uiButton) { font-size: 11.5px !important; }
   #sidebar .uiHistoryButton { font-size: 15px !important; }
   #sidebar .uiStepperButton { font-size: 17px !important; }
+  #sidebar .bodyEditorOptions .labInlineTools button,
   #sidebar .uiToolbarButton { font-size: 10.5px !important; }
   #sidebar .uiCopyButton { font-size: 12.5px !important; }
 
@@ -5779,8 +6164,8 @@ body #tabDesign .advancedDesignGroup .row > input[type="range"]::-moz-range-thum
 body input[type="color"]::-webkit-color-swatch { border-radius: 0 !important; }
 body input[type="color"]::-moz-color-swatch { border-radius: 0 !important; }
 /* 상태 스위치·색상 표식·카드 모양 견본은 원래 윤곽을 유지한다. */
-body :is(#tabCover,#tabDesign) .coverVisibilitySwitchTrack { border-radius: 999px !important; }
-body :is(#tabCover,#tabDesign) .coverVisibilitySwitchTrack::after { border-radius: 50% !important; }
+body :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitchTrack { border-radius: 999px !important; }
+body :is(#tabCover,#tabDesign,#tabBody) .coverVisibilitySwitchTrack::after { border-radius: 50% !important; }
 body .expressionThemeOptions .expressionShapeIcon { border-radius: 5px !important; }
 body .expressionThemeOptions button[data-output-shape="document"] .expressionShapeIcon { border-radius: 1px !important; }
 body .uiPaletteCurrent { border-radius: 50% !important; }
@@ -5880,8 +6265,7 @@ body .uiPaletteCurrent { border-radius: 50% !important; }
 :root.uiNight #tabTheme .presetCard { background:var(--bg-panel); }
 :root.uiNight #bodyInputGroup > .foldBody > .editorToolbar button:hover,
 :root.uiNight #fsToolbar button:hover { background:var(--bg-muted); }
-:root.uiNight .cardEditor:not(.commentEditor) .cardEditorHead .autoExpandBtn[aria-pressed="true"] { background:var(--bg-muted); }
-:root.uiNight .cardFoldGroup .delCardBtn:hover,
+:root.uiNight .cardActionMenu .delCardBtn:is(:hover, :focus-visible, :active),
 :root.uiNight .btnDanger:hover,
 :root.uiNight #draftConflictBtn:hover { background:#442d2d; }
 :root.uiNight #copyBtn,
@@ -5909,6 +6293,7 @@ body .uiPaletteCurrent { border-radius: 50% !important; }
 :root.uiNight[data-ui-palette="gray"] :is(#copyBtn, #archiveDrawer #saveSlotBtn, #savePresetBtn, #selToolbar button.active, #blockToolbar button.active) { color:#1d1d1d; }
 :root.uiNight[data-ui-palette="gray"] #undoToast { background:#363636; color:#f5f5f5; }
 
+
 /* ---------- log_studio 커스텀 (v1.8.0 위에 추가) ---------- */
 /* 표제 URL: 본 입력 흐름을 방해하지 않도록 얇은 하위 접기로 분리한다. */
 .titleLinkFold { margin: 12px 0 0; padding-top: 2px; border-top: 1px solid var(--line); }
@@ -5926,3 +6311,5 @@ body .uiPaletteCurrent { border-radius: 50% !important; }
 #profileGroup .profileImageResetBtn:hover { color: #a65f59; background: transparent; }
 /* 투명 배경 글자색 */
 .transparentTextRow { margin-top: 12px; }
+
+/* [log_studio] Restored end-spacing control follows unified layout. */
