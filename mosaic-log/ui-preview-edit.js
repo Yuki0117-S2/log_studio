@@ -7,6 +7,10 @@ function createPreviewInteractions(host){
 const previewEditState = {
   drag:null,
   selection:null,
+  selectionTimer:null,
+  selectionReveal:false,
+  selectionMouseDown:false,
+  selectionPointerType:'mouse',
   block:null,
   ready:false,
   committing:false
@@ -20,16 +24,25 @@ const FMT_WRAP = { bold: '**', emphasis: '*' };
 
 const FMT_TAG = { bold: 'STRONG', emphasis: 'EM' };
 
+// 기존 공개 정규식은 지원 엔진에서 유지한다. 앱의 서식 범위 계산은
+// formatMatches를 사용하며 구형 Safari의 시작을 막는 정규식 리터럴을 두지 않는다.
+let legacyEmphasisPattern;
+try {
+  legacyEmphasisPattern = new RegExp(String.raw`\*\*\*([^*\n]+?)\*\*\*|(?<!\*)\*([^*\n]+?)\*(?!\*)`, 'g');
+} catch(e){
+  legacyEmphasisPattern = /\*\*\*([^*\n]+?)\*\*\*|\*([^*\n]+?)\*(?!\*)/g;
+}
 const FMT_RE = {
   // 새 입력은 **만 만들지만, 기존 로그의 __ 굵기도 읽고 해제할 수 있게 남긴다.
   bold: /__(.+?)__|\*\*(.+?)\*\*/g,
-  emphasis: /\*\*\*([^*\n]+?)\*\*\*|(?<!\*)\*([^*\n]+?)\*(?!\*)/g
+  emphasis: legacyEmphasisPattern
 };
 
 const CENTER_RE = /^(>\s?)?\[C\]\s*/i;
 
 // 줄 맨 앞 또는 인용 뒤의 [C]
 const previewDirectEditDescriptors = new WeakMap();
+let pendingCompositionEdit = null;
 
 const outputRulePreviewState = {spans:new WeakMap(),blocks:new WeakMap(),markers:[],selection:[],menu:null};
 
@@ -380,17 +393,26 @@ function bindOutputRuleInteractions(){
     window.addEventListener('resize',hideOutputRulePopover);
     document.querySelectorAll('#selToolbar [data-rule-action]').forEach(button => {
       button.addEventListener('mousedown',event => event.preventDefault());
-      button.addEventListener('click',() => changeOutputRuleOccurrences(outputRulePreviewState.selection
-        .filter(target => target.item.excluded === (button.dataset.ruleAction === 'apply')),button.dataset.ruleAction === 'exclude'));
+      button.addEventListener('click',() => {
+        if(!syncSelectionForAction()) return;
+        changeOutputRuleOccurrences(outputRulePreviewState.selection
+          .filter(target => target.item.excluded === (button.dataset.ruleAction === 'apply')),button.dataset.ruleAction === 'exclude');
+      });
     });
     document.querySelectorAll('#selToolbar [data-parallel-action]').forEach(button=>{
       button.addEventListener('mousedown',event=>event.preventDefault());
-      button.addEventListener('click',()=>changeParallelOccurrences(parallelPreviewState.selection.filter(target=>target.excluded===(button.dataset.parallelAction==='apply')),button.dataset.parallelAction==='exclude'));
+      button.addEventListener('click',()=>{
+        if(!syncSelectionForAction()) return;
+        changeParallelOccurrences(parallelPreviewState.selection.filter(target=>target.excluded===(button.dataset.parallelAction==='apply')),button.dataset.parallelAction==='exclude');
+      });
     });
   });
 }
 
 function hideSelToolbar(){
+  clearTimeout(previewEditState.selectionTimer);
+  previewEditState.selectionTimer = null;
+  previewEditState.selectionReveal = false;
   const bar = document.getElementById('selToolbar');
   bar.style.display = 'none';
   bar.querySelectorAll('button').forEach(b => b.classList.remove('active'));
@@ -628,9 +650,30 @@ function previewCommentContexts(){
   }).filter(ctx => ctx.ta);
 }
 
-// 코멘트의 [BR] 연결 구간은 미리보기에서 하나의 <p>가 되므로 같은 원문 범위와 연결한다.
+// 코멘트의 연속된 글줄은 하나의 <p>에서 줄바꿈하므로 같은 원문 범위와 연결한다.
 function commentDisplayEntries(ta){
   return MosaicRenderer.commentParagraphEntries(ta.value);
+}
+
+// 접기 안팎의 문단·이미지를 같은 원문 구조에 연결한다. 이미지 캡션은 별도 문단으로 세지 않는다.
+function commentRenderedEntries(ctx){
+  const rendered = [];
+  const visit = (entries, parent, nested) => {
+    const blocks = Array.from(parent.children).filter(block => block.tagName !== 'SUMMARY');
+    if(entries.length !== blocks.length) return false;
+    for(let index = 0; index < entries.length; index++){
+      const entry = entries[index], block = blocks[index];
+      if(entry.children){
+        if(block.tagName !== 'DETAILS') return false;
+        rendered.push({entry:{raw:entry.raw, rawEnd:entry.raw, parts:[entry.title]}, block:block.firstElementChild, nested});
+        if(!visit(entry.children, block, true)) return false;
+      }else{
+        rendered.push({entry, block, nested});
+      }
+    }
+    return true;
+  };
+  return visit(commentDisplayEntries(ctx.ta), ctx.commentEl, false) ? rendered : null;
 }
 
 function previewCardBody(cardEl){
@@ -699,6 +742,7 @@ function previewEditableText(el, preserveLineBreaks, trim = true){
     .forEach(node => node.before(document.createTextNode(' ')));
   if(preserveLineBreaks){
     clone.querySelectorAll('br').forEach(node => node.replaceWith(document.createTextNode('\n')));
+    if(el.closest('[data-mosaic-comment-index]')) return clone.textContent.replace(/\u00a0/g, ' ');
     const text = clone.textContent
       .replace(/\u00a0/g, ' ')
       .replace(/[ \t]*\n[ \t]*/g, '\n');
@@ -881,7 +925,7 @@ function syncDirectEditPosition(el, descriptor){
     host.cardEditors.syncBodyOnlyToolbarAvailability({ target:descriptor.ta });
   }
   if(!host.positionSyncEnabled()) return;
-  if(descriptor.type === 'cover'){
+  if(descriptor.type === 'cover' || descriptor.type === 'footer'){
     revealCoverControl(descriptor.id);
     return;
   }
@@ -1003,23 +1047,40 @@ function commitPreviewSubtitleEdit(el, descriptor, next){
   return;
 }
 
-function commitPreviewProfileEdit(el, descriptor, next){
+function commitPreviewInlineFieldEdit(el, descriptor, next){
   const input = document.getElementById(descriptor.id);
   if(!input) return;
   const visible = descriptor.normalizeTag ? host.normalizeProfileTag(next) : next;
-  const updated = host.sourceMap.replaceVisibleUsingProjection(
-    input.value,
-    visible,
-    host.sourceMap.inlineEditProjection(input.value),
-    descriptor.multiline === true
-  );
-  if(updated === input.value) return;
+  const maxLength = Number(input.maxLength);
+  let plain = String(visible);
+  if(descriptor.plainText && maxLength > 0 && plain.length > maxLength){
+    plain = plain.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '');
+  }
+  const updated = descriptor.plainText
+    ? plain
+    : host.sourceMap.replaceVisibleUsingProjection(
+      input.value,
+      visible,
+      host.sourceMap.inlineEditProjection(input.value),
+      descriptor.multiline === true
+    );
+  // 서식 원문을 중간에서 자르면 강조 기호나 링크가 깨진다. 제한을 넘는
+  // 새 입력은 저장하지 않고, 이미 긴 구버전 값은 줄여서 고칠 수 있게 둔다.
+  if(maxLength > 0 && updated.length > maxLength && updated.length > input.value.length){
+    host.uiUpdateEffects.renderNow();
+    host.showNoticeToast(`입력 제한(${maxLength}자)을 넘어 저장하지 않았습니다. 내용을 줄여 주세요.`);
+    return;
+  }
+  if(updated === input.value){
+    if(descriptor.plainText && plain !== String(visible)) host.uiUpdateEffects.renderNow();
+    return;
+  }
   previewEditState.committing = true;
   try {
     host.snapshotCards();
     input.value = updated;
     input.dispatchEvent(new Event('input', { bubbles:true }));
-    host.showUndoToast('미리보기에서 프로필 수정.');
+    host.showUndoToast(descriptor.type === 'footer' ? '미리보기에서 꼬리말 수정.' : '미리보기에서 프로필 수정.');
   } finally {
     previewEditState.committing = false;
   }
@@ -1050,14 +1111,9 @@ function commitPreviewCreditEdit(el, descriptor, next){
 // One commit path applies a planned source change and records its before/after state.
 function applyPreviewSourceChange(ta, change){
   if(!change) return;
-  if(ta.value !== change.before){ host.uiUpdateEffects.renderNow(); return; }
   previewEditState.committing = true;
   try {
-    host.snapshotCards();
-    ta.value = change.after;
-    host.cardEditors.setActiveTextarea(ta);
-    ta.dispatchEvent(new Event('input', { bubbles:true }));
-    host.showUndoToast(change.message);
+    return host.applySourceChanges([{ta,...change}],change.message,{input:true,activeTextarea:ta});
   } finally { previewEditState.committing = false; }
 }
 
@@ -1094,7 +1150,8 @@ function commitPreviewDirectEdit(el, descriptor){
   switch(descriptor.type){
     case 'cover': return commitPreviewCoverEdit(el, descriptor, next);
     case 'coverSubtitle': return commitPreviewSubtitleEdit(el, descriptor, next);
-    case 'profile': return commitPreviewProfileEdit(el, descriptor, next);
+    case 'profile':
+    case 'footer': return commitPreviewInlineFieldEdit(el, descriptor, next);
     case 'credit': return commitPreviewCreditEdit(el, descriptor, next);
     case 'comment': return commitPreviewCommentEdit(el, descriptor, next);
     default: {
@@ -1210,9 +1267,7 @@ function applyPreviewFormatToSource(el, descriptor, fmt, details){
 
   let nextLine = '';
   let removed = false;
-  const re = new RegExp(FMT_RE[fmt].source, 'g');
-  let match;
-  while((match = re.exec(line)) !== null){
+  for(const match of MosaicParser.formatMatches(fmt, line)){
     const innerStart = match.index + wrap.length;
     const innerEnd = match.index + match[0].length - wrap.length;
     if(sourceRange.start >= innerStart && sourceRange.end <= innerEnd){
@@ -1380,12 +1435,38 @@ function previewPasteWithinParallelPart(el){
 // A restored work replaces the pending preview edit. End it before changing its
 // source so blur cannot commit into the new work or reenter HTML replacement.
 function discardActiveDirectEdit(){
+  if(pendingCompositionEdit) pendingCompositionEdit.cancel();
   const active = document.activeElement;
   const descriptor = previewDirectEditDescriptors.get(active);
   if(!descriptor) return;
+  if(descriptor.cancelEdit) descriptor.cancelEdit();
   descriptor.discardOnBlur = true;
   try { active.blur(); }
   finally { delete descriptor.discardOnBlur; }
+}
+
+// 앱이 숨겨지기 전에도 평소 blur와 같은 검증·원문 반영 경로를 사용한다.
+function commitActiveDirectEdit({forceComposition = false} = {}){
+  if(pendingCompositionEdit){
+    if(!forceComposition) return false;
+    pendingCompositionEdit.finish();
+  }
+  const active = document.activeElement;
+  const descriptor = previewDirectEditDescriptors.get(active);
+  if(descriptor && !descriptor.discardOnBlur){
+    descriptor.forceCompositionCommit = forceComposition;
+    try { active.blur(); }
+    finally { delete descriptor.forceCompositionCommit; }
+  }
+  return !pendingCompositionEdit;
+}
+
+function hasUncommittedDirectEdit(){
+  if(previewEditState.committing) return false;
+  if(pendingCompositionEdit) return true;
+  const active = document.activeElement;
+  return !!(previewDirectEditDescriptors.has(active)
+    && (host.isComposing() || active.dataset.previewEditChanged === 'true'));
 }
 
 function enablePreviewDirectEditor(el, descriptor, label){
@@ -1419,9 +1500,12 @@ function enablePreviewDirectEditor(el, descriptor, label){
 
   el.addEventListener('focus', () => {
   let cancelled = false;
+  let composing = false;
+  let compositionCommitTimer = null;
   let focusValue = '';
   let parallelSnapshot = null;
   let parallelPastePending = false;
+  let directEnter = null;
   const syncChangedHighlight = () => {
     if(previewEditableText(el, preservesLineBreaks) !== focusValue){
       el.dataset.previewEditChanged = 'true';
@@ -1430,6 +1514,8 @@ function enablePreviewDirectEditor(el, descriptor, label){
     }
   };
   const onFocus = () => {
+    cancelled = false;
+    directEnter = null;
     focusValue = previewEditableText(el, preservesLineBreaks);
     parallelSnapshot = descriptor.type==='body' ? previewParallelEditSnapshot(el) : null;
     parallelPastePending = false;
@@ -1437,7 +1523,48 @@ function enablePreviewDirectEditor(el, descriptor, label){
     syncDirectEditPosition(el, descriptor);
   };
   el.addEventListener('focus', onFocus);
+  const cancelEdit = () => {
+    cancelled = true;
+    directEnter = null;
+    clearTimeout(compositionCommitTimer);
+    compositionCommitTimer = null;
+    if(pendingCompositionEdit?.element === el) pendingCompositionEdit = null;
+  };
+  descriptor.cancelEdit = cancelEdit;
+  // 한글 조합이 끝나도 누른 키의 의도를 유지한다. 후속 beforeinput으로
+  // 같은 Enter를 다시 실행하거나 insertLineBreak를 Shift+Enter로 추측하지 않는다.
+  const applyDirectEnter = () => {
+    if(!directEnter || directEnter.handled || composing || host.isComposing()) return;
+    if(!el.isConnected || document.activeElement !== el) return;
+    directEnter.handled = true;
+    if(directEnter.softBreak && preservesLineBreaks){
+      if(insertPreviewSoftBreak(el)) syncChangedHighlight();
+    }else{
+      el.blur();
+    }
+  };
+  const scheduleCompositionFinish = () => {
+    clearTimeout(compositionCommitTimer);
+    compositionCommitTimer = setTimeout(() => {
+      compositionCommitTimer = null;
+      if(pendingCompositionEdit?.element === el) finishEdit();
+      else applyDirectEnter();
+    }, 0);
+  };
+  el.addEventListener('compositionstart', () => { composing = true; });
+  el.addEventListener('compositionend', () => {
+    composing = false;
+    if(pendingCompositionEdit?.element === el || (directEnter && !directEnter.handled)) scheduleCompositionFinish();
+  });
   el.addEventListener('beforeinput', e => {
+    if(e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak'){
+      e.preventDefault();
+      // 키다운이 없는 가상 키보드의 Enter도 저장으로 처리한다.
+      if(!directEnter) directEnter = {softBreak:false, handled:false};
+      if(!directEnter.handled) scheduleCompositionFinish();
+      return;
+    }
+    if(composing || e.isComposing || host.isComposing()) return;
     if(previewBoundaryDeleteBlocked(el, e.inputType || '')){
       e.preventDefault();
       return;
@@ -1452,13 +1579,6 @@ function enablePreviewDirectEditor(el, descriptor, label){
       e.preventDefault();
       applyPreviewFormatToSource(el, descriptor, fmt, previewSelectionDetails(el));
       return;
-    }
-    if(e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak'){
-      if(e.isComposing) return;
-      e.preventDefault();
-      if(e.inputType === 'insertLineBreak' && preservesLineBreaks && insertPreviewSoftBreak(el)){
-        syncChangedHighlight();
-      }
     }
   });
   el.addEventListener('paste', e => {
@@ -1503,7 +1623,19 @@ function enablePreviewDirectEditor(el, descriptor, label){
     }
   });
   el.addEventListener('keydown', e => {
-    if(e.isComposing || e.keyCode === 229) return;
+    // 일부 한글 IME는 key=Process·keyCode=229로 보내므로 실제 Enter 코드도 확인한다.
+    if(e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter'){
+      directEnter = {softBreak:!!e.shiftKey, handled:false};
+      if(composing || e.isComposing || e.keyCode === 229 || host.isComposing()){
+        scheduleCompositionFinish();
+        return;
+      }
+      e.preventDefault();
+      applyDirectEnter();
+      return;
+    }
+    if(directEnter?.handled) directEnter = null;
+    if(composing || e.isComposing || e.keyCode === 229 || host.isComposing()) return;
     if(e.key === 'Backspace' || e.key === 'Delete'){
       const inputType = e.key === 'Backspace' ? 'deleteContentBackward' : 'deleteContentForward';
       if(previewBoundaryDeleteBlocked(el, inputType)){
@@ -1521,14 +1653,7 @@ function enablePreviewDirectEditor(el, descriptor, label){
       }
       return;
     }
-    if(e.key === 'Enter'){
-      e.preventDefault();
-      if(e.shiftKey && preservesLineBreaks){
-        if(insertPreviewSoftBreak(el)) syncChangedHighlight();
-        return;
-      }
-      el.blur();
-    } else if(e.key === 'Escape'){
+    if(e.key === 'Escape'){
       e.preventDefault();
       cancelled = true;
       if(descriptor.type === 'credit' && el.dataset.previewCreditStaged === 'true'){
@@ -1544,27 +1669,41 @@ function enablePreviewDirectEditor(el, descriptor, label){
       host.uiUpdateEffects.renderNow();
     }
   });
+  function finishEdit(){
+    directEnter = null;
+    clearTimeout(compositionCommitTimer);
+    compositionCommitTimer = null;
+    if(pendingCompositionEdit?.element === el) pendingCompositionEdit = null;
+    try {
+      if(cancelled || descriptor.discardOnBlur || !el.isConnected) return;
+      const editHints=parallelSnapshot ? previewParallelEditHints(el,parallelSnapshot) : null;
+      if(parallelPastePending && !editHints && parallelSnapshot.anchors.some(anchor=>!el.contains(anchor.node))){
+        // 구획 자체가 지워져 재연결도 실패하면 원문·번역 위치를 문자열로 추측하지 않는다.
+        host.uiUpdateEffects.renderNow();
+        host.showNoticeToast('원문·번역 구획이 사라져 저장하지 않았습니다. 다시 붙여넣거나 본문 입력에서 수정해 주세요.');
+        return;
+      }
+      // 클릭·선택·위치 연동만으로는 원문을 다시 쓰지 않는다. 실제 입력이나 삭제로
+      // 보이는 내용이 달라진 경우에만 저장해 문장 복제와 잘못된 덮어쓰기를 막는다.
+      if(previewEditableText(el, preservesLineBreaks) === focusValue && !editHints?.some(hint=>hint.hunks.length)){
+        if(descriptor.type === 'credit' && el.dataset.previewCreditStaged === 'true') host.discardUndoSnapshot();
+        delete el.dataset.previewCreditStaged;
+        delete el.dataset.previewEditChanged;
+        return;
+      }
+      descriptor.parallelEditHints = editHints;
+      try{commitPreviewDirectEdit(el, descriptor);}
+      finally{delete descriptor.parallelEditHints;}
+      delete el.dataset.previewEditChanged;
+    } finally { host.resumeDeferredRender(); }
+  }
   el.addEventListener('blur', () => {
     if(cancelled || descriptor.discardOnBlur) return;
-    const editHints=parallelSnapshot ? previewParallelEditHints(el,parallelSnapshot) : null;
-    if(parallelPastePending && !editHints && parallelSnapshot.anchors.some(anchor=>!el.contains(anchor.node))){
-      // 구획 자체가 지워져 재연결도 실패하면 원문·번역 위치를 문자열로 추측하지 않는다.
-      host.uiUpdateEffects.renderNow();
-      host.showNoticeToast('원문·번역 구획이 사라져 저장하지 않았습니다. 다시 붙여넣거나 본문 입력에서 수정해 주세요.');
+    if(composing && !descriptor.forceCompositionCommit){
+      pendingCompositionEdit = {element:el, finish:finishEdit, cancel:cancelEdit};
       return;
     }
-    // 클릭·선택·위치 연동만으로는 원문을 다시 쓰지 않는다. 실제 입력이나 삭제로
-    // 보이는 내용이 달라진 경우에만 저장해 문장 복제와 잘못된 덮어쓰기를 막는다.
-    if(previewEditableText(el, preservesLineBreaks) === focusValue && !editHints?.some(hint=>hint.hunks.length)){
-      if(descriptor.type === 'credit' && el.dataset.previewCreditStaged === 'true') host.discardUndoSnapshot();
-      delete el.dataset.previewCreditStaged;
-      delete el.dataset.previewEditChanged;
-      return;
-    }
-    descriptor.parallelEditHints = editHints;
-    try{commitPreviewDirectEdit(el, descriptor);}
-    finally{delete descriptor.parallelEditHints;}
-    delete el.dataset.previewEditChanged;
+    finishEdit();
   });
 
   // 일부 브라우저의 선택 메뉴는 beforeinput/input 없이 DOM 태그만 삽입한다.
@@ -1572,7 +1711,7 @@ function enablePreviewDirectEditor(el, descriptor, label){
   if(descriptor.type === 'body' && typeof MutationObserver === 'function'){
     const knownNodes = new WeakSet([el, ...el.querySelectorAll('*')]);
     const observer = new MutationObserver(() => {
-      if(previewEditState.committing || !el.isConnected) return;
+      if(previewEditState.committing || composing || host.isComposing() || !el.isConnected) return;
       const candidates = Array.from(el.querySelectorAll('b, strong, i, em, span[style]'));
       const added = candidates.find(node => !knownNodes.has(node));
       candidates.forEach(node => knownNodes.add(node));
@@ -1609,6 +1748,8 @@ const PROFILE_DIRECT_EDIT_LABELS = Object.freeze({
   profileUserRole:'USER 라벨 수정',
   profileUserName:'USER 이름 수정',
   profileUserDesc:'USER 소개 수정',
+  profileRelationshipHeading:'관계 라벨 수정',
+  profileSituationHeading:'상황 라벨 수정',
   profileRelationship1:'관계·키워드 1 수정',
   profileRelationship2:'관계·키워드 2 수정',
   profileRelationship3:'관계·키워드 3 수정',
@@ -1656,6 +1797,7 @@ function decoratePreviewProfileEditors(){
     enablePreviewDirectEditor(field, {
       type:'profile',
       id,
+      plainText:/Role$/.test(id) || id === 'profileRelationshipHeading' || id === 'profileSituationHeading',
       multiline,
       normalizeTag:isTag
     }, PROFILE_DIRECT_EDIT_LABELS[id] || (isTag ? '프로필 태그 수정' : '프로필 내용 수정'));
@@ -1697,6 +1839,42 @@ function decoratePreviewProfileEditors(){
         : role === 'user' ? 'profileUserName' : 'profileCharName';
       if(host.positionSyncEnabled()) revealProfileControl(id);
     });
+  });
+}
+
+// 표시된 작성자 이름만 편집한다. 도구 링크·©와 꼬리말 여백은 편집 영역에서 제외한다.
+function decoratePreviewFooterEditor(){
+  if(!previewEditState.ready) return;
+  const footer = host.uiElements.preview.querySelector('[data-mosaic-footer="true"]');
+  if(!footer) return;
+  // 게시용 링크는 유지하고, 미리보기 DOM에서만 도구 링크의 이동을 막는다.
+  const toolLink = footer.querySelector(':scope > a');
+  if(toolLink){
+    toolLink.removeAttribute('href');
+    toolLink.removeAttribute('target');
+    toolLink.tabIndex = -1;
+  }
+  if(footer.querySelector('[data-preview-footer-field]')) return;
+  const author = footer.querySelector('[data-mosaic-footer-author="true"]');
+  if(!author) return;
+  const field = document.createElement('span');
+  field.dataset.previewFooterField = 'footerAuthor';
+  const prefix = author.firstChild;
+  if(prefix?.nodeType === Node.TEXT_NODE && prefix.data.startsWith('©')) prefix.deleteData(0, 1);
+  while(author.firstChild) field.append(author.firstChild);
+  author.append(document.createTextNode('©'), field);
+  const syncEmptyState = () => {
+    const empty = !previewEditableText(field, false);
+    field.dataset.previewFooterEmpty = String(empty);
+  };
+  syncEmptyState();
+  field.addEventListener('input', syncEmptyState);
+  enablePreviewDirectEditor(field, { type:'footer', id:'footerAuthor' }, '꼬리말 작성자 수정');
+  field.querySelectorAll('a').forEach(link => {
+    link.removeAttribute('href');
+    link.removeAttribute('target');
+    link.tabIndex = -1;
+    link.addEventListener('click', event => event.preventDefault());
   });
 }
 
@@ -1810,12 +1988,9 @@ function decoratePreviewDirectEditors(){
   // 코멘트도 미리보기 문단을 원문 범위와 연결해 직접 수정한다. 본문 서식·문법
   // 도구는 연결하지 않으며, 편집 속성은 복사 HTML이 아닌 미리보기 DOM에만 붙는다.
   previewCommentContexts().forEach(ctx => {
-    const paragraphs = Array.from(ctx.commentEl.querySelectorAll(':scope > p'));
-    const entries = commentDisplayEntries(ctx.ta).filter(entry => !entry.image);
-    paragraphs.forEach((paragraph, index) => {
-      const entry = entries[index];
-      if(!entry) return;
-      enablePreviewDirectEditor(paragraph, {
+    (commentRenderedEntries(ctx) || []).forEach(({entry, block}) => {
+      if(entry.image || block.tagName !== 'P') return;
+      enablePreviewDirectEditor(block, {
         type:'comment',
         ta:ctx.ta,
         raw:entry.raw,
@@ -1879,82 +2054,134 @@ function decoratePreviewCardTitlePositionLinks(){
   });
 }
 
+function readPreviewSelection(){
+  const sel = window.getSelection();
+  if(!sel || sel.isCollapsed || !sel.rangeCount)return null;
+  const picked = previewTextSelectionRange(sel.getRangeAt(0));
+  if(!picked || !picked.text)return null;
+  const { range, text } = picked;
+  const directEditor = range.startContainer.parentElement.closest('[data-preview-direct-edit="true"]');
+  const directDescriptor = directEditor ? previewDirectEditDescriptors.get(directEditor) : null;
+  // 직접 편집 본문은 렌더 순서를 다시 추정하지 않고, 편집 요소에 저장한 정확한 카드·원문 줄을 사용한다.
+  const src = directDescriptor && directDescriptor.type === 'body'
+    ? { ta:directDescriptor.ta, raw:directDescriptor.raw, block:directEditor }
+    : findBlockSource(range.startContainer);
+  if(!src || picked.selected.some(item => !src.block.contains(item.node)))return null;
+  if(src.block.hasAttribute('data-mosaic-inline-comment'))return null;
+  // 블록 안에서 선택 앞쪽 글자 수를 세어, 같은 글자가 여러 번 나올 때 몇 번째인지 판별
+  let occurrenceRoot = src.block;
+  if(src.block.querySelector(':scope > [data-mosaic-speaker-label="true"]')){
+    let child = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    while(child && child.parentElement !== src.block) child = child.parentElement;
+    if(child && child.parentElement === src.block && child.contains(range.endContainer)) occurrenceRoot = child;
+  }
+  const pre = range.cloneRange();
+  pre.selectNodeContents(occurrenceRoot);
+  pre.setEnd(range.startContainer, range.startOffset);
+  const occurrence = previewRangeText(pre).split(text).length - 1;
+
+  // 이미 걸려 있는 서식 감지 (선택 지점을 감싸는 <strong>/<em> 찾기)
+  const active = {};
+  Object.keys(FMT_TAG).forEach(fmt => {
+    const el = activeFormatEl(range.startContainer, FMT_TAG[fmt], src.block);
+    active[fmt] = el && el.contains(range.endContainer) ? el.textContent : null;
+  });
+  const sourceDescriptor = directDescriptor && directDescriptor.type === 'body'
+    ? directDescriptor
+    : src;
+  const resolved = host.sourceMap.descriptorSelectionSource(sourceDescriptor, text, occurrence);
+  if(!resolved)return null;
+  // [BR] 문단의 가운데 정렬은 결합 문단 전체를 제어하므로 첫 원문 줄을 기준으로 한다.
+  const centerRaw = sourceDescriptor.softBreak ? sourceDescriptor.raw : resolved.raw;
+  const centerLine = src.ta.value.split('\n')[centerRaw] || '';
+  active.center = CENTER_RE.test(centerLine) ? 'on' : null;
+
+  return {ta:src.ta, raw:resolved.raw, centerRaw, text, occurrence, active,
+    sourceRange:resolved.range, sourceValue:src.ta.value, range, block:src.block,
+    sourceOccurrence:resolved.occurrence, sourceBounds:resolved.sourceBounds, segmented:resolved.segmented};
+}
+
+function syncPreviewSelection(reveal = false){
+  if(previewEditState.drag) return false;
+  const picked = readPreviewSelection();
+  if(!picked){
+    // 키보드로 도구 버튼에 포커스를 옮긴 경우에는 직전 선택을 유지한다.
+    const previous = previewEditState.selection;
+    if(document.activeElement?.closest('#selToolbar') && window.getSelection()?.isCollapsed
+      && previous?.ta.isConnected && previous.ta.value === previous.sourceValue) return true;
+    hideSelToolbar();
+    return false;
+  }
+  const {range,block,...selection} = picked;
+  const focused = document.activeElement;
+  if(focused?.closest('#sidebar')) focused.blur();
+  if(!block.isConnected || selection.ta.value !== selection.sourceValue){ hideSelToolbar(); return false; }
+  document.body.classList.remove('sidebarFieldActive');
+  previewEditState.selection = selection;
+  if(reveal && host.positionSyncEnabled()) host.revealInEditor(
+    selection.ta, selection.raw, selection.text, selection.sourceOccurrence,
+    selection.sourceBounds, selection.segmented
+  );
+  const bar = document.getElementById('selToolbar');
+  syncSelectionOutputRuleActions(range,block);
+  bar.querySelectorAll('button').forEach(button => {
+    button.classList.toggle('active', !!selection.active[button.dataset.fmt]);
+  });
+  const r = range.getBoundingClientRect();
+  bar.style.display = 'flex';
+  const bw = bar.offsetWidth || 100;
+  bar.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, r.left + r.width / 2 - bw / 2)) + 'px';
+  const above = r.top - bar.offsetHeight - 8;
+  const vertical = above > 8 ? above : r.bottom + 8;
+  bar.style.top = Math.max(8, Math.min(window.innerHeight - bar.offsetHeight - 8, vertical)) + 'px';
+  return true;
+}
+
+function schedulePreviewSelection(reveal = false){
+  if(previewEditState.drag || previewEditState.selectionMouseDown) return;
+  previewEditState.selectionReveal = previewEditState.selectionReveal || reveal;
+  if(previewEditState.selectionTimer !== null) return;
+  previewEditState.selectionTimer = setTimeout(() => {
+    previewEditState.selectionTimer = null;
+    const reveal = previewEditState.selectionReveal;
+    previewEditState.selectionReveal = false;
+    syncPreviewSelection(reveal);
+  }, 0);
+}
+
+function syncSelectionForAction(){
+  const previous = previewEditState.selection;
+  if(!previous?.ta.isConnected || previous.ta.value !== previous.sourceValue){
+    hideSelToolbar();
+    return false;
+  }
+  return syncPreviewSelection();
+}
+
 function bindPreviewSelectionEvents(){
   host.bindUIFeatureEvents('preview-selection', () => {
+const inToolbar = target => target.closest?.('#selToolbar, #blockToolbar, #outputRulePopover, .previewRuleDeletion');
+document.addEventListener('pointerdown', event => {
+  previewEditState.selectionPointerType = event.pointerType;
+  if(inToolbar(event.target)) return;
+  previewEditState.selectionMouseDown = event.pointerType === 'mouse';
+});
+document.addEventListener('pointerup', event => {
+  previewEditState.selectionMouseDown = false;
+  if(event.pointerType !== 'mouse' && !inToolbar(event.target)) schedulePreviewSelection();
+});
+document.addEventListener('pointercancel', () => { previewEditState.selectionMouseDown = false; });
+document.addEventListener('selectionchange', () => schedulePreviewSelection());
+document.addEventListener('touchend', event => {
+  if(!inToolbar(event.target)) schedulePreviewSelection();
+}, {passive:true});
 document.addEventListener('mouseup', event => {
-  if(event.target.closest && event.target.closest('#selToolbar, #blockToolbar, #outputRulePopover, .previewRuleDeletion')) return;
-  // 블록 드래그 이동 중에는 무시
-  if(previewEditState.drag) return;
-  // 문장 끝의 바깥 여백에서 놓아도 처리한다. 대상은 포커스가 아닌 실제 선택 글자다.
-  setTimeout(() => {
-    const sel = window.getSelection();
-    if(!sel || sel.isCollapsed || !sel.rangeCount){ hideSelToolbar(); return; }
-    const picked = previewTextSelectionRange(sel.getRangeAt(0));
-    if(!picked || !picked.text){ hideSelToolbar(); return; }
-    const { range, text } = picked;
-    const directEditor = range.startContainer.parentElement.closest('[data-preview-direct-edit="true"]');
-    const directDescriptor = directEditor ? previewDirectEditDescriptors.get(directEditor) : null;
-    // 직접 편집 본문은 렌더 순서를 다시 추정하지 않고, 편집 요소에 저장한 정확한 카드·원문 줄을 사용한다.
-    const src = directDescriptor && directDescriptor.type === 'body'
-      ? { ta:directDescriptor.ta, raw:directDescriptor.raw, block:directEditor }
-      : findBlockSource(range.startContainer);
-    if(!src || picked.selected.some(item => !src.block.contains(item.node))){ hideSelToolbar(); return; }
-    if(src.block.hasAttribute('data-mosaic-inline-comment')){ hideSelToolbar(); return; }
-    // 블록 안에서 선택 앞쪽 글자 수를 세어, 같은 글자가 여러 번 나올 때 몇 번째인지 판별
-    let occurrenceRoot = src.block;
-    if(src.block.querySelector(':scope > [data-mosaic-speaker-label="true"]')){
-      let child = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-      while(child && child.parentElement !== src.block) child = child.parentElement;
-      if(child && child.parentElement === src.block && child.contains(range.endContainer)) occurrenceRoot = child;
-    }
-    const pre = range.cloneRange();
-    pre.selectNodeContents(occurrenceRoot);
-    pre.setEnd(range.startContainer, range.startOffset);
-    const occurrence = previewRangeText(pre).split(text).length - 1;
-
-    // 이미 걸려 있는 서식 감지 (선택 지점을 감싸는 <strong>/<em> 찾기)
-    const active = {};
-    Object.keys(FMT_TAG).forEach(fmt => {
-      const el = activeFormatEl(range.startContainer, FMT_TAG[fmt], src.block);
-      active[fmt] = el && el.contains(range.endContainer) ? el.textContent : null;
-    });
-    const sourceDescriptor = directDescriptor && directDescriptor.type === 'body'
-      ? directDescriptor
-      : src;
-    const resolved = host.sourceMap.descriptorSelectionSource(sourceDescriptor, text, occurrence);
-    if(!resolved){ hideSelToolbar(); return; }
-    // [BR] 문단의 가운데 정렬은 결합 문단 전체를 제어하므로 첫 원문 줄을 기준으로 한다.
-    const centerRaw = sourceDescriptor.softBreak ? sourceDescriptor.raw : resolved.raw;
-    const centerLine = src.ta.value.split('\n')[centerRaw] || '';
-    active.center = CENTER_RE.test(centerLine) ? 'on' : null;
-
-    // 문단 바깥에서 선택을 시작하면 입력칸 포커스가 남을 수 있다. 유효한 본문
-    // 선택만 포커스를 해제해 sidebarFieldActive의 도구막대 숨김 규칙을 걷어낸다.
-    const focused = document.activeElement;
-    if(focused && focused.closest && focused.closest('#sidebar')) focused.blur();
-    document.body.classList.remove('sidebarFieldActive');
-    previewEditState.selection = { ta:src.ta, raw:resolved.raw, centerRaw, text, occurrence, active, sourceRange:resolved.range };
-    if(host.positionSyncEnabled()) host.revealInEditor(
-      src.ta,
-      resolved.raw,
-      text,
-      resolved.occurrence,
-      resolved.sourceBounds,
-      resolved.segmented
-    );
-    const bar = document.getElementById('selToolbar');
-    syncSelectionOutputRuleActions(range,src.block);
-    bar.querySelectorAll('button').forEach(b => {
-      b.classList.toggle('active', !!active[b.dataset.fmt]);
-    });
-    const r = range.getBoundingClientRect();
-    bar.style.display = 'flex';
-    const bw = bar.offsetWidth || 100;
-    bar.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, r.left + r.width / 2 - bw / 2)) + 'px';
-    const above = r.top - bar.offsetHeight - 8;
-    const vertical = above > 8 ? above : r.bottom + 8;
-    bar.style.top = Math.max(8, Math.min(window.innerHeight - bar.offsetHeight - 8, vertical)) + 'px';
-  }, 0);
+  previewEditState.selectionMouseDown = false;
+  if(!inToolbar(event.target)) schedulePreviewSelection(previewEditState.selectionPointerType === 'mouse');
+});
+// 터치에서도 클릭은 유지하고 버튼 포커스 이동으로 선택이 풀리는 것만 막는다.
+document.getElementById('selToolbar').addEventListener('pointerdown', event => {
+  if(event.target.closest('button')) event.preventDefault();
 });
 
 document.addEventListener('mousedown', (e) => {
@@ -1966,7 +2193,7 @@ document.addEventListener('mousedown', (e) => {
 document.querySelectorAll('#selToolbar button[data-fmt]').forEach(btn => {
   btn.addEventListener('mousedown', (e) => e.preventDefault());
   btn.addEventListener('click', () => {
-    if(!previewEditState.selection) return;
+    if(!syncSelectionForAction()) return;
     const { ta, raw, centerRaw = raw, text, occurrence, active, sourceRange:capturedRange } = previewEditState.selection;
     const fmt = btn.dataset.fmt;
     const wrap = FMT_WRAP[fmt];
@@ -2015,10 +2242,9 @@ document.querySelectorAll('#selToolbar button[data-fmt]').forEach(btn => {
     // 이미 서식이 걸린 부분 → 해제
     if(active[fmt]){
       const targetPlain = active[fmt];
-      const re = new RegExp(FMT_RE[fmt].source, 'g');
-      let m, found = null;
+      let found = null;
       const sourceRange = capturedRange || host.sourceMap.findSourceRange(line, text, occurrence, false, host.sourceMap.outputRuleLineSettings(ta,raw));
-      while((m = re.exec(line)) !== null){
+      for(const m of MosaicParser.formatMatches(fmt, line)){
         const containsSelection = sourceRange && sourceRange.start >= m.index && sourceRange.end <= m.index + m[0].length;
         const content = MosaicParser.formatMatchContent(fmt,m);
         const contentOffset = m.index+m[0].indexOf(content);
@@ -2195,28 +2421,31 @@ function bindImageBlockInteraction(block, dragCtx, menuCtx, refreshContext = nul
 function commentImageInteractionContexts(seed){
   const ctx = previewCommentContexts().find(context => context.ta === seed.ta);
   if(!ctx) return null;
-  const entries = commentDisplayEntries(ctx.ta), blocks = Array.from(ctx.commentEl.children);
-  if(entries.length !== blocks.length) return null;
+  const rendered = commentRenderedEntries(ctx);
+  if(!rendered) return null;
   const lines = ctx.ta.value.split('\n');
-  const images = entries.filter(entry => entry.image);
-  if(JSON.stringify(images.map(entry => lines[entry.raw])) !== seed.imageSequence) return null;
-  const entry = images[seed.imageIndex];
-  if(!entry) return null;
-  const index = entries.indexOf(entry), block = blocks[index];
+  const images = rendered.filter(item => item.entry.image);
+  if(JSON.stringify(images.map(item => lines[item.entry.raw])) !== seed.imageSequence) return null;
+  const image = images[seed.imageIndex];
+  if(!image) return null;
+  const {entry, block, nested} = image;
   if(!block.matches('[data-mosaic-comment-image]') || !block.querySelector('img')) return null;
+  const entries = commentDisplayEntries(ctx.ta), blocks = Array.from(ctx.commentEl.children);
+  const index = blocks.indexOf(block);
   const sourceValue = ctx.ta.value;
   return {
     menuCtx:{block,ta:ctx.ta,raw:entry.raw,type:'img',comment:true,sourceValue},
-    dragCtx:{block,blocks,map:entries.map(item => ({startRaw:item.raw})),ta:ctx.ta,
+    dragCtx:nested ? null : {block,blocks,map:entries.map(item => ({startRaw:item.raw})),ta:ctx.ta,
       srcIndex:index,label:'코멘트 이미지',type:'img',comment:true,sourceValue}
   };
 }
 
 function enableCommentImageInteractions(){
   previewCommentContexts().forEach(ctx => {
-    const entries = commentDisplayEntries(ctx.ta), lines = ctx.ta.value.split('\n');
-    const imageSequence = JSON.stringify(entries.filter(entry => entry.image).map(entry => lines[entry.raw]));
-    entries.filter(entry => entry.image).forEach((entry, imageIndex) => {
+    const images = (commentRenderedEntries(ctx) || []).filter(item => item.entry.image);
+    const lines = ctx.ta.value.split('\n');
+    const imageSequence = JSON.stringify(images.map(item => lines[item.entry.raw]));
+    images.forEach((item, imageIndex) => {
       const refresh = () => commentImageInteractionContexts({ta:ctx.ta,imageIndex,imageSequence});
       const contexts = refresh();
       if(contexts) bindImageBlockInteraction(contexts.menuCtx.block, contexts.dragCtx, contexts.menuCtx, refresh);
@@ -2347,7 +2576,7 @@ function enableBlockDrag(preview){
 
 function startBlockDrag(ctx){
   if(!previewBlockContextCurrent(ctx)) return false;
-  const { block, blocks } = ctx;
+  const { block } = ctx;
   block.style.opacity = '0.45';
   block.style.cursor = 'grabbing';
 
@@ -2422,11 +2651,15 @@ bindBlockToolbarEvents,
 bindOutputRuleInteractions,
 bindPreviewSelectionEvents,
 commentDisplayEntries,
+commentRenderedEntries,
+commitActiveDirectEdit,
+hasUncommittedDirectEdit,
 decorateOutputRuleOccurrences,
 decorateParallelOccurrences,
 decoratePreviewCardTitlePositionLinks,
 decoratePreviewCoverImageNavigation,
 decoratePreviewCreditEditors,
+decoratePreviewFooterEditor,
 decoratePreviewDirectEditors,
 decoratePreviewProfileEditors,
 discardActiveDirectEdit,

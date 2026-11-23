@@ -49,14 +49,37 @@ const PREVIEW_CONTROL_GAP = 6;
 
 const PREVIEW_CONTROL_SIZE = 27;
 
-function createPreviewControlButton(className, text, title){
+const PREVIEW_CONTROL_ICONS = Object.freeze({
+  copy:'<path d="M10 5V2H2v8h3"/><rect x="5" y="5" width="8" height="8" rx=".5"/>',
+  check:'<path d="m3 8 3 3 7-7"/>',
+  error:'<path d="M8 3v6 M8 12h.01"/>',
+  up:'<path d="M8 13V3 M4.5 6.5 8 3l3.5 3.5"/>',
+  down:'<path d="M8 3v10 M4.5 9.5 8 13l3.5-3.5"/>',
+  divider:'<path d="M3 8h10"/>',
+  dividerOmitted:'<path d="M3 8h10 M5 12l6-8"/>',
+  circle:'<circle cx="8" cy="8" r="4.5"/>',
+  circleSlash:'<circle cx="8" cy="8" r="4.5"/><path d="m4.8 11.2 6.4-6.4"/>'
+});
+
+function setPreviewControlIcon(button, icon){
+  const size = icon === 'divider' || icon === 'dividerOmitted' ? 12 : 14;
+  const className = `previewControlIcon${icon === 'dividerOmitted' ? ' previewDividerOmittedIcon' : ''}`;
+  button.dataset.previewIcon = icon;
+  button.innerHTML = `<svg class="${className}" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${PREVIEW_CONTROL_ICONS[icon]}</svg>`;
+}
+
+function createPreviewControlButton(className, icon, title){
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `${className} previewFloatingControl`;
-  button.textContent = text;
+  setPreviewControlIcon(button, icon);
   button.title = title;
   button.setAttribute('aria-label', title);
   return button;
+}
+
+function createPreviewDividerToggleButton(visible, title){
+  return createPreviewControlButton('previewOptionToggleBtn', visible ? 'divider' : 'dividerOmitted', title);
 }
 
 function previewElementRect(element, positioningRoot){
@@ -75,6 +98,11 @@ function previewControlGeometry(button, positioningRoot){
   const target = button._mosaicCopyTarget || button._mosaicProfileTarget || button._mosaicOptionTarget;
   const anchor = button._mosaicOptionAnchor || target;
   if(!target || !anchor || !target.isConnected || !anchor.isConnected) return null;
+  if(button._mosaicHideWhenCardClosed){
+    const closed = anchor.tagName === 'DETAILS' && !anchor.open;
+    button.style.display = closed ? 'none' : '';
+    if(closed) return null;
+  }
   const targetRect = previewElementRect(target, positioningRoot);
   const anchorRect = previewElementRect(anchor, positioningRoot);
   const buttonWidth = button.offsetWidth || PREVIEW_CONTROL_SIZE;
@@ -83,18 +111,56 @@ function previewControlGeometry(button, positioningRoot){
   const priority = button.classList.contains('previewBlockCopyBtn')
     ? 0
     : (button.classList.contains('previewProfilePlacementBtn') ? 1 : 2);
+  let desiredTop = targetRect.top + PREVIEW_CONTROL_INSET;
+  if(button._mosaicDividerAtBottom){
+    desiredTop = targetRect.top + targetRect.height - buttonHeight / 2;
+  }else if(button._mosaicFooterAtCardEnd){
+    desiredTop = anchorRect.top + anchorRect.height - PREVIEW_CONTROL_INSET - buttonHeight;
+  }else if(button._mosaicFooterTextCenter){
+    const style = getComputedStyle(target);
+    const topInset = parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth);
+    const bottomInset = parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth);
+    desiredTop = targetRect.top + (targetRect.height + topInset - bottomInset - buttonHeight) / 2;
+  }
   return {
     button,
     priority,
-    desiredTop:button._mosaicFooterAtCardEnd
-      ? anchorRect.top + anchorRect.height - PREVIEW_CONTROL_INSET - buttonHeight
-      : targetRect.top + PREVIEW_CONTROL_INSET,
+    atDivider:button._mosaicDividerAtBottom === true,
+    desiredTop,
     // 왼쪽/오른쪽 카드 조작 버튼은 대상 카드의 가장자리를 따라간다.
     left:mirrored
-      ? anchorRect.left - PREVIEW_CONTROL_INSET - buttonWidth
-      : anchorRect.left + anchorRect.width + PREVIEW_CONTROL_INSET,
+      ? anchorRect.left + anchorRect.width + PREVIEW_CONTROL_INSET
+      : anchorRect.left - PREVIEW_CONTROL_INSET - buttonWidth,
     height:buttonHeight
   };
+}
+
+// 복사는 카드 상단에 고정한다. 구분선은 원래 경계를 우선하되 복사와
+// 겹칠 때만 아래로 옮기고, 나머지 조작 버튼은 확보된 자리를 피한다.
+function positionPreviewControls(controls, minTop){
+  const sameColumn = (a, b) => Math.abs(a.left - b.left) < 2;
+  const placeDown = (control, obstacles) => {
+    let top = Math.max(control.desiredTop, minTop);
+    obstacles.filter(previous => sameColumn(previous, control))
+      .sort((a, b) => a.top - b.top).forEach(previous => {
+        const overlaps = top < previous.bottom + PREVIEW_CONTROL_GAP
+          && top + control.height + PREVIEW_CONTROL_GAP > previous.top;
+        if(overlaps) top = previous.bottom + PREVIEW_CONTROL_GAP;
+      });
+    return {...control, top, bottom:top + control.height};
+  };
+  const fixed = controls.filter(control => control.priority === 0)
+    .map(control => {
+      const top = Math.max(control.desiredTop, minTop);
+      return {...control, top, bottom:top + control.height};
+    });
+  const dividers = [];
+  controls.filter(control => control.atDivider)
+    .forEach(control => dividers.push(placeDown(control, fixed.concat(dividers))));
+  const flow = [];
+  controls.filter(control => control.priority !== 0 && !control.atDivider)
+    .forEach(control => flow.push(placeDown(control, fixed.concat(dividers, flow))));
+  return fixed.concat(dividers, flow);
 }
 
 function layoutPreviewFloatingButtons(){
@@ -105,24 +171,10 @@ function layoutPreviewFloatingButtons(){
     .map(button => previewControlGeometry(button, root))
     .filter(Boolean)
     .sort((a, b) => a.desiredTop - b.desiredTop || a.priority - b.priority);
-  const placed = [];
-  controls.forEach(control => {
-    let top = control.desiredTop;
-    // 버튼 종류나 대상 DOM의 깊이와 관계없이 같은 열에서 겹치는 모든 버튼을
-    // 복사 → 이동 → 옵션 순서로 한 번만 쌓는다.
-    placed.forEach(previous => {
-      const sameColumn = Math.abs(previous.left - control.left) < 2;
-      const overlaps = top < previous.bottom + PREVIEW_CONTROL_GAP
-        && top + control.height + PREVIEW_CONTROL_GAP > previous.top;
-      if(sameColumn && overlaps) top = previous.bottom + PREVIEW_CONTROL_GAP;
-    });
-    control.button.style.top = `${Math.round(top)}px`;
+  const minTop = previewElementRect(host.uiElements.preview, root).top - PREVIEW_CONTROL_INSET;
+  positionPreviewControls(controls, minTop).forEach(control => {
+    control.button.style.top = `${Math.round(control.top)}px`;
     control.button.style.left = `${Math.round(control.left)}px`;
-    placed.push({
-      top,
-      bottom:top + control.height,
-      left:control.left
-    });
   });
   host.previewInteractions.layoutOutputRuleMarkers();
 }
@@ -206,12 +258,16 @@ function previewTopLevelCopyLabel(element, visibleCardNumbers, visibleCommentNum
 // 검색 강조·직접 편집용 속성이 들어간 화면 DOM은 복사하지 않고, 같은 순서의 순수 출력
 // 노드를 복사한다. 대표 이미지 인식용 숨김 노드는 최상단 프로필을 건너뛰고
 // 실제 대표 이미지 블록과 함께 보존한다.
-function previewCopySegments(){
+function previewCopySegments(includeHTML = true, selection = null){
   const preview = host.uiElements.preview;
   if(!host.currentPreviewSourceHTML() || !preview) return [];
-  const sourceDocument = new DOMParser().parseFromString(host.currentPreviewSourceHTML(), 'text/html');
-  const sourceChildren = Array.from(sourceDocument.body.children);
   const previewChildren = Array.from(preview.children);
+  const start = selection ? previewChildren.indexOf(selection.startElement) : 0;
+  const end = selection ? previewChildren.indexOf(selection.endElement) : previewChildren.length - 1;
+  if(start < 0 || end < start) return [];
+  const sourceChildren = includeHTML
+    ? Array.from(new DOMParser().parseFromString(host.currentPreviewSourceHTML(), 'text/html').body.children)
+    : previewChildren;
   const visibleCardNumbers = new Map(
     host.previewInteractions.previewCardContexts().map((context, index) => [context.sourceIndex, index + 1])
   );
@@ -236,30 +292,29 @@ function previewCopySegments(){
     const keepHiddenForCoverImage = pendingHiddenElements.length
       && coverImageIndex >= 0
       && index < coverImageIndex;
-    const sourceHTML = keepHiddenForCoverImage
+    const html = includeHTML && index >= start && index <= end ? MosaicRenderer.stripEditorOutputMetadata(keepHiddenForCoverImage
       ? sourceElement.outerHTML
-      : [...pendingHiddenElements.map(element => element.outerHTML), sourceElement.outerHTML].join('\n');
-    const html = MosaicRenderer.stripEditorOutputMetadata(
-      sourceHTML
-    );
+      : [...pendingHiddenElements.map(element => element.outerHTML), sourceElement.outerHTML].join('\n')) : '';
     if(!keepHiddenForCoverImage) pendingHiddenElements = [];
     segments.push({
+      sourceIndex:index,
       startElement:previewElement,
       endElement:previewElement,
       labels:[previewTopLevelCopyLabel(sourceElement, visibleCardNumbers, visibleCommentNumbers)],
       html
     });
   });
-  if(pendingHiddenElements.length && segments.length){
+  if(includeHTML && pendingHiddenElements.length && segments.length
+    && segments[segments.length - 1].sourceIndex >= start && segments[segments.length - 1].sourceIndex <= end){
     const lastSegment = segments[segments.length - 1];
     lastSegment.html += `\n${MosaicRenderer.stripEditorOutputMetadata(pendingHiddenElements.map(element => element.outerHTML).join('\n'))}`;
   }
   return segments;
 }
 
-function previewCopyGroups(){
+function previewCopyGroups(includeHTML = true){
   const groups = [];
-  previewCopySegments().forEach(segment => {
+  previewCopySegments(includeHTML).forEach(segment => {
     const previous = groups[groups.length - 1];
     if(previous && previewCopyElementsAreAttached(previous.endElement, segment.startElement)){
       previous.endElement = segment.endElement;
@@ -280,14 +335,14 @@ function previewCopyGroups(){
 function addPreviewCopyButton(target, label, getHTML, successMessage){
   if(!target) return;
   const previewWrap = document.getElementById('previewWrap');
-  const button = createPreviewControlButton('previewBlockCopyBtn', '⧉', `${label} HTML 복사`);
+  const button = createPreviewControlButton('previewBlockCopyBtn', 'copy', `${label} HTML 복사`);
   button._mosaicCopyTarget = target;
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
     const html = getHTML();
     if(!html){
-      button.textContent = '!';
+      setPreviewControlIcon(button, 'error');
       button.classList.add('isError');
       host.showNoticeToast(`${label} HTML을 찾지 못했습니다.`);
       return;
@@ -295,7 +350,7 @@ function addPreviewCopyButton(target, label, getHTML, successMessage){
     copyPreviewCardText(html).then(done => {
       button.classList.toggle('isCopied', done);
       button.classList.toggle('isError', !done);
-      button.textContent = done ? '✓' : '!';
+      setPreviewControlIcon(button, done ? 'check' : 'error');
       button.title = done ? `${label} HTML 복사 완료` : '클립보드 권한을 확인해 주세요';
       host.showNoticeToast(done
         ? successMessage
@@ -303,7 +358,7 @@ function addPreviewCopyButton(target, label, getHTML, successMessage){
       setTimeout(() => {
         if(!button.isConnected) return;
         button.classList.remove('isCopied', 'isError');
-        button.textContent = '⧉';
+        setPreviewControlIcon(button, 'copy');
         button.title = `${label} HTML 복사`;
       }, 1600);
     });
@@ -312,7 +367,11 @@ function addPreviewCopyButton(target, label, getHTML, successMessage){
 }
 
 function decoratePreviewCopyButtons(){
-  previewCopyGroups().forEach(group => {
+  // 버튼 배치에는 화면의 최상위 표식만 필요하다. 순수 출력의 파싱·메타데이터
+  // 정리는 실제 복사 때 수행해 일반 입력마다 같은 본문을 다시 처리하지 않는다.
+  let copiedCharacters = 0;
+  previewCopyGroups(false).forEach(group => {
+    let copiedHTML = null, copiedWidth = null;
     const unified = group.startElement.dataset.mosaicUnifiedItem === 'true'
       && group.endElement.dataset.mosaicUnifiedItem === 'true';
     const label = unified ? '이어진 카드' : previewCopyLabel(group.labels);
@@ -320,8 +379,22 @@ function decoratePreviewCopyButtons(){
       group.startElement,
       label,
       () => {
-        const html = group.htmlParts.filter(Boolean).join('\n');
-        return html ? `${html}\n<br>` : '';
+        const currentWidth = host.uiElements.preview.clientWidth;
+        if(copiedHTML !== null && copiedWidth === currentWidth) return copiedHTML;
+        if(copiedHTML !== null) copiedCharacters -= copiedHTML.length;
+        copiedHTML = null;
+        copiedWidth = currentWidth;
+        const segments = previewCopySegments(true, group);
+        const start = segments.findIndex(segment => segment.startElement === group.startElement);
+        const end = segments.findIndex(segment => segment.endElement === group.endElement);
+        const html = start >= 0 && end >= start
+          ? segments.slice(start, end + 1).map(segment => segment.html).filter(Boolean).join('\n') : '';
+        const result = html ? `${html}\n<br>` : '';
+        if(result && copiedCharacters + result.length <= 6000000){
+          copiedHTML = result;
+          copiedCharacters += result.length;
+        }
+        return result;
       },
       previewCopySuccessMessage(label)
     );
@@ -339,7 +412,7 @@ function decoratePreviewProfilePlacementButton(){
   if(!placement) return;
   const atTop = placement.value === 'top';
   const title = atTop ? '프로필을 표지 아래로 이동' : '프로필을 최상단 독립으로 이동';
-  const button = createPreviewControlButton('previewProfilePlacementBtn', atTop ? '↓' : '↑', title);
+  const button = createPreviewControlButton('previewProfilePlacementBtn', atTop ? 'down' : 'up', title);
   button._mosaicProfileTarget = profile;
   button.addEventListener('click', event => {
     event.preventDefault();
@@ -362,7 +435,7 @@ function decoratePreviewCreditPlacementButton(){
   if(!placement || placement.disabled) return;
   const atTop = MosaicState.normalizeCreditPlacement(placement.value) === 'top';
   const title = atTop ? '크레딧을 최하단으로 이동' : '크레딧을 최상단으로 이동';
-  const button = createPreviewControlButton('previewProfilePlacementBtn', atTop ? '↓' : '↑', title);
+  const button = createPreviewControlButton('previewProfilePlacementBtn', atTop ? 'down' : 'up', title);
   button._mosaicProfileTarget = credit;
   button.addEventListener('click', event => {
     event.preventDefault();
@@ -378,14 +451,16 @@ function decoratePreviewCreditPlacementButton(){
   document.getElementById('previewWrap').appendChild(button);
 }
 
-function addPreviewMinimalToggleButton(target, anchor, inputId, label){
+function addPreviewOptionToggleButton(target, anchor, inputId, label){
   const input = document.getElementById(inputId);
   if(!target || !input) return;
-  const title = input.checked ? `${label} 미니멀 해제` : `${label} 미니멀 적용`;
-  const button = createPreviewControlButton('previewOptionToggleBtn', input.checked ? '•' : '○', title);
+  const title = `${label} 구분선 ${input.checked ? '표시' : '숨김'}`;
+  const button = createPreviewDividerToggleButton(!input.checked, title);
   button.setAttribute('aria-pressed', String(input.checked));
+  button.dataset.previewOption = inputId;
   button._mosaicOptionTarget = target;
   button._mosaicOptionAnchor = anchor || target;
+  button._mosaicDividerAtBottom = true;
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
@@ -393,7 +468,8 @@ function addPreviewMinimalToggleButton(target, anchor, inputId, label){
     const enabled = !input.checked;
     input.checked = enabled;
     input.dispatchEvent(new Event('input', { bubbles:true }));
-    host.showUndoToast(`${label} 미니멀을 ${enabled ? '적용' : '해제'}했습니다.`);
+    input.dispatchEvent(new Event('change', { bubbles:true }));
+    host.showUndoToast(`${label} 구분선을 ${enabled ? '숨겼습니다.' : '표시했습니다.'}`);
   });
   document.getElementById('previewWrap').appendChild(button);
 }
@@ -401,11 +477,10 @@ function addPreviewMinimalToggleButton(target, anchor, inputId, label){
 function addPreviewFooterVisibilityButton(){
   const input = document.getElementById('footerOn');
   if(!input) return;
-  // 접힌 details 안의 꼬리말은 DOM에 있어도 화면에는 보이지 않는다.
-  // 보이는 꼬리말만 좌표 대상으로 삼아 숨은 요소의 0 좌표를 사용하지 않는다.
-  const footer = previewVisibleFooterElement();
   const cards = previewParts().cards;
   const lastCard = cards[cards.length - 1] || null;
+  // 닫힌 카드에서는 버튼을 숨긴다. 펼친 뒤에는 같은 꼬리말 DOM으로 위치를 계산한다.
+  const footer = lastCard?.querySelector('[data-mosaic-footer="true"]') || null;
   const anchor = footer ? (footer.closest('[data-mosaic-card-index]') || lastCard) : lastCard;
   if(!anchor) return;
 
@@ -413,13 +488,15 @@ function addPreviewFooterVisibilityButton(){
   const title = visible ? '꼬리말 숨기기' : '꼬리말 다시 표시';
   const button = createPreviewControlButton(
     'previewOptionToggleBtn',
-    visible ? '○' : '⊘',
+    visible ? 'circle' : 'circleSlash',
     title
   );
   button.setAttribute('aria-pressed', String(!visible));
   button._mosaicOptionTarget = footer || anchor;
   button._mosaicOptionAnchor = anchor;
   button._mosaicFooterAtCardEnd = !footer;
+  button._mosaicFooterTextCenter = Boolean(footer);
+  button._mosaicHideWhenCardClosed = true;
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
@@ -438,10 +515,11 @@ function addPreviewCardDividerToggleButton(cardEl, titleEl){
   const title = divider.checked
     ? '모든 카드 제목 구분선 숨기기'
     : '모든 카드 제목 구분선 표시';
-  const button = createPreviewControlButton('previewOptionToggleBtn', divider.checked ? '○' : '•', title);
+  const button = createPreviewDividerToggleButton(divider.checked, title);
   button.setAttribute('aria-pressed', String(!divider.checked));
   button._mosaicOptionTarget = titleEl;
   button._mosaicOptionAnchor = cardEl;
+  button._mosaicDividerAtBottom = true;
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
@@ -458,25 +536,44 @@ function addPreviewCardDividerToggleButton(cardEl, titleEl){
 
 function decoratePreviewOptionButtons(){
   const parts = previewParts();
-  addPreviewMinimalToggleButton(parts.title, parts.title, 'titleMinimal', '표제');
-  addPreviewMinimalToggleButton(parts.profile, parts.profile, 'profileMinimal', '프로필');
+  if(parts.title && !parts.title.hasAttribute('data-mosaic-image-background')
+    && parts.title.dataset.mosaicTitleDividerAvailable !== 'false'){
+    addPreviewOptionToggleButton(parts.title, parts.title, 'titleMinimal', '표제');
+  }
+  const nextProfileSection = parts.profile?.nextElementSibling;
+  if(parts.profile?.dataset.mosaicProfileDividerAvailable !== 'false'
+    && nextProfileSection?.matches('[data-mosaic-title], [data-mosaic-cover-image], [data-mosaic-profile], [data-mosaic-card-index], [data-mosaic-comment-index]')){
+    addPreviewOptionToggleButton(parts.profile, parts.profile, 'profileDividerMinimal', '프로필');
+  }
   addPreviewFooterVisibilityButton();
-  host.previewInteractions.previewCardContexts().forEach(({ cardEl }) => {
+  for(const { cardEl } of host.previewInteractions.previewCardContexts()){
     const titleEl = cardEl.tagName === 'DETAILS'
       ? cardEl.querySelector(':scope > summary')
       : cardEl.querySelector(':scope > [data-mosaic-card-title="true"]');
+    if(!titleEl) continue;
     addPreviewCardDividerToggleButton(cardEl, titleEl);
-  });
+    break;
+  }
 }
 
 function bindPreviewLayoutEvents(){
   host.bindUIFeatureEvents('preview-layout', () => {
     window.addEventListener('resize', () => requestAnimationFrame(layoutPreviewFloatingButtons));
     // 웹폰트 적용, 프로필 줄바꿈, 본문 편집처럼 창 크기 변화 없이 미리보기 높이가
-    // 달라지는 경우에도 외곽 복사 버튼을 해당 카드 오른쪽에 다시 맞춘다.
+    // 달라지는 경우에도 외곽 복사 버튼을 해당 카드 바깥쪽에 다시 맞춘다.
     if(typeof ResizeObserver === 'function'){
-      const observer = new ResizeObserver(() => requestAnimationFrame(layoutPreviewFloatingButtons));
+      let lastCodeWidth = null;
+      const observer = new ResizeObserver(() => requestAnimationFrame(() => {
+        layoutPreviewFloatingButtons();
+        const width = host.uiElements.preview.clientWidth;
+        if(width !== lastCodeWidth && document.getElementById('outputAdvanced').open){
+          lastCodeWidth = width;
+          host.refreshOutputCode();
+        }
+      }));
       observer.observe(host.uiElements.preview);
+      // 카드 폭이 고정되어 있어도 설정 패널 조절로 바깥 영역의 폭은 달라진다.
+      observer.observe(host.uiElements.previewArea);
       observer.observe(document.getElementById('pvSearchBox'));
       previewLayoutState.observers.push(observer);
     }
@@ -687,7 +784,7 @@ function bindPreviewFoldEvents(){
 function capturePreviewFoldState(){
   // 입력 카드의 DOM 정체성으로 보관해 순서 변경·삭제 후 다른 카드에 상태가 옮겨가지 않는다.
   const states = new Map();
-  host.uiElements.preview.querySelectorAll(':scope > [data-mosaic-card-index]').forEach(card => {
+  host.uiElements.preview.querySelectorAll(':scope > [data-mosaic-card-index], :scope > [data-mosaic-comment-index]').forEach(card => {
     if(card._mosaicFoldEditor?.isConnected){
       states.set(card._mosaicFoldEditor, {
         cardOpen:card.tagName === 'DETAILS' && card.open,
@@ -699,7 +796,11 @@ function capturePreviewFoldState(){
 }
 
 function restorePreviewFoldState(states){
-  host.previewInteractions.previewCardContexts().forEach(ctx => {
+  const contexts = [
+    ...host.previewInteractions.previewCardContexts(),
+    ...host.previewInteractions.previewCommentContexts().map(ctx => ({cardEl:ctx.commentEl, ed:ctx.ed}))
+  ];
+  contexts.forEach(ctx => {
     ctx.cardEl._mosaicFoldEditor = ctx.ed;
     const state = states.get(ctx.ed);
     if(ctx.cardEl.tagName === 'DETAILS' && state?.cardOpen) ctx.cardEl.open = true;
@@ -750,7 +851,8 @@ function setPreviewFullscreen(on){
     syncDesktopPreviewWidth();
   }
   previewFullscreenBtn.setAttribute('aria-pressed', String(!!on));
-  previewFullscreenBtn.textContent = on ? '×' : '⛶';
+  previewFullscreenBtn.querySelector('.fullscreenIcon path')?.setAttribute('d',
+    on ? 'M3 3l10 10 M13 3 3 13' : 'M6 2H2v4 M10 2h4v4 M14 10v4h-4 M6 14H2v-4');
   previewFullscreenBtn.title = on ? '전체화면 미리보기 닫기 (Esc)' : '전체화면 미리보기';
   previewFullscreenBtn.setAttribute('aria-label', previewFullscreenBtn.title);
   // 폭 전환이나 출력 HTML의 인라인 효과가 이미 시작됐더라도 즉시 정지시킨다.
@@ -807,9 +909,9 @@ function previewParts(){
 }
 
 // 세로 배치(모바일)에서는 미리보기로 스크롤하면 입력창이 화면 밖으로 밀려 편집이 불가능해짐.
-// CSS의 680px 분기와 같은 기준으로 판단.
+// CSS의 620px 분기와 같은 기준으로 판단.
 function isStackedLayout(){
-  return window.matchMedia('(max-width: 680px)').matches;
+  return window.matchMedia('(max-width: 620px)').matches;
 }
 
 function syncDesktopPreviewWidth(){
@@ -819,22 +921,79 @@ function syncDesktopPreviewWidth(){
   document.getElementById('previewWrap').style.maxWidth = `${cardWidth}px`;
 }
 
+function setPreviewOptionsOpen(open, restoreFocus = false){
+  const toolbar = host.uiElements.previewToolbar;
+  const button = document.getElementById('previewOptionsBtn');
+  const expanded = !!open && toolbar.classList.contains('previewToolbarCompact');
+  toolbar.classList.toggle('previewOptionsOpen', expanded);
+  button.setAttribute('aria-expanded', String(expanded));
+  if(expanded) syncPreviewOptionsPlacement();
+  if(restoreFocus) button.focus({preventScroll:true});
+}
+
+function syncPreviewOptionsPlacement(){
+  const toolbar = host.uiElements.previewToolbar;
+  if(!toolbar.classList.contains('previewOptionsOpen')) return;
+  const rect = toolbar.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop || 0;
+  const bottom = top + (viewport?.height || window.innerHeight);
+  const below = bottom - rect.bottom - 12, above = rect.top - top - 12;
+  const upwards = below < 300 && above > below;
+  toolbar.classList.toggle('previewOptionsAbove', upwards);
+  toolbar.style.setProperty('--preview-options-max-height', `${Math.max(80, Math.floor(upwards ? above : below))}px`);
+}
+
 function syncPreviewToolbarRows(toolbar){
-  // 현재 줄 배치와 무관하게 같은 한 줄 상태를 측정한다. 글꼴·버튼·접기 표시가
-  // 바뀌어도 고정 폭 기준 없이 판단하고, 두 줄 상태의 축소된 폭을 다시 재지 않는다.
+  // 配置に関係なく同じボタンの自然幅を比較する。接기 조작은 복제하지 않는다.
   const wasStacked = toolbar.classList.contains('previewToolbarStacked');
-  toolbar.classList.remove('previewToolbarStacked');
+  const wasCompact = toolbar.classList.contains('previewToolbarCompact');
+  const active = document.activeElement;
+  const header = toolbar.querySelector('.previewHeaderLeft');
+  const panel = document.getElementById('previewOptionsPanel');
+  const foldControls = host.uiElements.previewFoldControls;
+  toolbar.classList.remove('previewToolbarStacked', 'previewToolbarCompact');
+  toolbar.classList.add('previewToolbarMeasuring');
   const style = getComputedStyle(toolbar);
   const availableWidth = toolbar.clientWidth
     - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-  const headerWidth = toolbar.querySelector('.previewHeaderLeft').getBoundingClientRect().width;
-  const toolsWidth = toolbar.querySelector('.previewTools').getBoundingClientRect().width;
-  const requiredWidth = Math.ceil(headerWidth + toolsWidth + (parseFloat(style.columnGap) || 0));
-  // 숨겨진 창처럼 아직 치수를 얻을 수 없는 상태에서는 기존 배치를 유지한다.
-  const stacked = availableWidth > 0 && headerWidth > 0 && toolsWidth > 0
-    ? requiredWidth > availableWidth : wasStacked;
+  const width = selector => toolbar.querySelector(selector).getBoundingClientRect().width;
+  const labelWidth = width('#previewLabel'), foldWidth = foldControls.getBoundingClientRect().width;
+  const styleWidth = width('.previewStyleControls'), viewWidth = width('.previewViewControls');
+  // 접기 조작이 메뉴 안에 있어도 기존 일반 배치의 필요 폭으로 판단한다.
+  const headerWidth = labelWidth + (foldWidth ? foldWidth + (parseFloat(getComputedStyle(header).columnGap) || 0) : 0);
+  const toolsWidth = styleWidth + viewWidth + (parseFloat(getComputedStyle(panel).columnGap) || 0);
+  const gap = parseFloat(style.columnGap) || 0;
+  const requiredWidth = Math.ceil(headerWidth + toolsWidth + gap);
+  const compactRequiredWidth = Math.ceil(Math.max(labelWidth, foldWidth) + Math.max(viewWidth, styleWidth) + gap);
+  toolbar.classList.remove('previewToolbarMeasuring');
+  const measurable = availableWidth > 0 && headerWidth > 0 && toolsWidth > 0;
+  const stacked = measurable ? requiredWidth > availableWidth : wasStacked;
+  const compact = measurable ? stacked && compactRequiredWidth > availableWidth : wasCompact;
   toolbar.classList.toggle('previewToolbarStacked', stacked);
-  return {requiredWidth, measurable:availableWidth > 0 && headerWidth > 0 && toolsWidth > 0};
+  toolbar.classList.toggle('previewToolbarCompact', compact);
+  // 같은 요소를 옮겨 기존 이벤트·접힘 상태·disabled 상태를 공유한다.
+  const foldParent = compact ? panel : header;
+  const movedFolds = foldControls.parentElement !== foldParent;
+  if(movedFolds){
+    if(compact) panel.insertBefore(foldControls, panel.firstChild);
+    else header.appendChild(foldControls);
+  }
+  if(compact !== wasCompact){
+    const optionsButton = document.getElementById('previewOptionsBtn');
+    setPreviewOptionsOpen(false);
+    if(compact && !toolbar.classList.contains('previewToolbarRevealed') && panel.contains(active)){
+      optionsButton.focus({preventScroll:true});
+    } else if(!compact && active === optionsButton){
+      document.getElementById('previewProfileBtn').focus({preventScroll:true});
+    }
+  }
+  if(movedFolds && foldControls.contains(active) && active !== document.activeElement
+    && !active.disabled && active.getClientRects().length){
+    active.focus({preventScroll:true});
+  }
+  syncPreviewOptionsPlacement();
+  return {requiredWidth, compactRequiredWidth, measurable};
 }
 
 function syncPreviewToolbarLabel({immediate = false} = {}){
@@ -898,6 +1057,21 @@ function schedulePreviewToolbarSync(){
 
 function bindPreviewToolbarLayoutEvents(){
   host.bindUIFeatureEvents('preview-toolbar-layout', () => {
+    const toolbar = host.uiElements.previewToolbar;
+    const button = document.getElementById('previewOptionsBtn');
+    const panel = document.getElementById('previewOptionsPanel');
+    button.addEventListener('click', () => {
+      setPreviewOptionsOpen(!toolbar.classList.contains('previewOptionsOpen'));
+    });
+    document.addEventListener('pointerdown', event => {
+      if(!panel.contains(event.target) && !button.contains(event.target)) setPreviewOptionsOpen(false);
+    });
+    document.addEventListener('focusin', event => {
+      if(!panel.contains(event.target) && event.target !== button) setPreviewOptionsOpen(false);
+    });
+    host.uiElements.previewArea.addEventListener('scroll', syncPreviewOptionsPlacement, {passive:true});
+    window.addEventListener('scroll', syncPreviewOptionsPlacement, {passive:true});
+
     if(typeof ResizeObserver === 'function'){
       const observer = new ResizeObserver(schedulePreviewToolbarSync);
       observer.observe(host.uiElements.previewArea);
@@ -928,8 +1102,11 @@ function finishPreviewToolbarHide(){
   state.entryFrame = null;
   state.closing = false;
   const wasFloating = toolbar.classList.contains('previewToolbarRevealed');
-  toolbar.classList.remove('previewToolbarRevealed', 'previewToolbarEntering', 'previewToolbarClosing');
-  if(wasFloating) syncPreviewToolbarRows(toolbar);
+  toolbar.classList.remove('previewToolbarRevealed', 'previewToolbarEntering', 'previewToolbarClosing', 'previewToolbarMenuOnly');
+  if(wasFloating){
+    setPreviewOptionsOpen(false);
+    syncPreviewToolbarRows(toolbar);
+  }
   host.uiElements.previewToolbarAnchor.style.removeProperty('height');
 }
 
@@ -1004,22 +1181,35 @@ function syncPreviewToolbarReveal(){
   toolbar.style.setProperty('--preview-reveal-top', `${top + handleHeight - 2}px`);
   toolbar.style.setProperty('--preview-reveal-left', `${center}px`);
   toolbar.style.setProperty('--preview-reveal-width', `${width}px`);
+  toolbar.style.setProperty('--preview-reveal-max-height', `${Math.max(32, Math.floor(bottom - top - handleHeight - 24))}px`);
   if(floating){
+    const active = document.activeElement;
     // 스크롤마다 줄 배치를 다시 뜯지 않는다. 폭·버튼 문구가 바뀔 때만 잰다.
     if(state.fitWidth !== width){
       state.fit = syncPreviewToolbarRows(toolbar);
       state.fitWidth = width;
     }
     const popupStacked = toolbar.classList.contains('previewToolbarStacked');
+    const popupCompact = toolbar.classList.contains('previewToolbarCompact');
     const flowWidth = parseFloat(toolbar.style.getPropertyValue('--preview-toolbar-width')) || width;
     const flowStacked = state.fit.measurable ? state.fit.requiredWidth > flowWidth : popupStacked;
-    // 확대된 화면에서는 임시 툴바만 더 좁을 수 있다. 빈 자리는 임시 툴바가
-    // 아닌 원래 툴바의 줄 배치 높이로 유지해 본문이 밀리지 않게 한다.
-    if(flowStacked !== popupStacked) toolbar.classList.toggle('previewToolbarStacked', flowStacked);
+    const flowCompact = state.fit.measurable
+      ? flowStacked && state.fit.compactRequiredWidth > flowWidth : popupCompact;
+    // 목록 팝업의 높이가 본문 자리를 늘리지 않도록 원래 도구모음으로 측정한다.
+    toolbar.classList.remove('previewToolbarMenuOnly');
+    toolbar.classList.toggle('previewToolbarStacked', flowStacked);
+    toolbar.classList.toggle('previewToolbarCompact', flowCompact);
     const style = getComputedStyle(toolbar);
     state.naturalHeight = toolbar.getBoundingClientRect().height - (parseFloat(style.paddingTop) || 0)
       - (parseFloat(style.paddingBottom) || 0) + state.padding;
-    if(flowStacked !== popupStacked) toolbar.classList.toggle('previewToolbarStacked', popupStacked);
+    toolbar.classList.toggle('previewToolbarStacked', popupStacked);
+    toolbar.classList.toggle('previewToolbarCompact', popupCompact);
+    toolbar.classList.toggle('previewToolbarMenuOnly', popupCompact);
+    // 측정 중 잠시 숨겨진 항목의 포커스는 보이는 목록 안에서만 복구한다.
+    if(popupCompact && toolbar.contains(active) && active !== document.activeElement
+      && active.getClientRects().length){
+      active.focus({preventScroll:true});
+    }
     const flowMargin = parseFloat(style.getPropertyValue('--preview-toolbar-flow-margin'));
     if(Number.isFinite(flowMargin)) state.margin = flowMargin;
     anchor.style.height = `${Math.max(0, state.naturalHeight + state.margin)}px`;
@@ -1064,7 +1254,11 @@ function openPreviewToolbarReveal(pin = false, focus = false){
   state.pinned = state.pinned || pin;
   host.uiElements.previewToolbarHandle.setAttribute('aria-expanded', 'true');
   host.uiElements.previewToolbarHandle.setAttribute('aria-label', '미리보기 도구 닫기');
-  if(focus) toolbar.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+  if(focus){
+    const first = Array.from(toolbar.querySelectorAll('button:not(:disabled)'))
+      .find(button => button.getClientRects().length > 0);
+    first?.focus({preventScroll:true});
+  }
 }
 
 function previewToolbarHasInteraction(){
@@ -1135,7 +1329,15 @@ function bindPreviewToolbarRevealEvents(){
       closePreviewToolbarReveal();
     });
     document.addEventListener('keydown', event => {
-      if(event.key !== 'Escape' || !state.open) return;
+      if(event.key !== 'Escape') return;
+      if(toolbar.classList.contains('previewOptionsOpen')
+        && !toolbar.classList.contains('previewToolbarMenuOnly')){
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setPreviewOptionsOpen(false, true);
+        return;
+      }
+      if(!state.open) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       closePreviewToolbarReveal(true);
@@ -1178,6 +1380,84 @@ toggleEditorPreviewFold
 });
 }
 
+// 세로 배치의 화면 이동만 담당한다. 작업 데이터와 위치 연동 설정은 바꾸지 않는다.
+function createMobilePanelNavigation(host){
+const button = document.getElementById('mobilePanelSwitch');
+const sidebar = document.getElementById('sidebar');
+const state = {editorOffset:0,previewOffset:0,frame:null,jumpFrame:null};
+const documentTop = element => window.scrollY + element.getBoundingClientRect().top;
+
+function currentPanel(){
+  const rect = host.uiElements.previewArea.getBoundingClientRect();
+  const page = document.scrollingElement || document.documentElement;
+  const atBottom = window.scrollY + window.innerHeight >= page.scrollHeight - 2;
+  // 짧은 미리보기는 페이지 끝에서도 화면 위까지 올라오지 못할 수 있다.
+  return rect.top <= window.innerHeight / 2 || (atBottom && rect.top < window.innerHeight)
+    ? 'preview' : 'editor';
+}
+
+function syncButton(){
+  state.frame = null;
+  button.hidden = !host.isStackedLayout();
+  if(button.hidden) return;
+  const target = currentPanel() === 'preview' ? 'editor' : 'preview';
+  button.dataset.target = target;
+  button.setAttribute('aria-label',target === 'preview' ? '미리보기로 이동' : '편집 화면으로 이동');
+  button.setAttribute('aria-controls',target === 'preview' ? 'previewArea' : 'sidebar');
+}
+
+function scheduleSync(){
+  if(state.frame === null) state.frame = requestAnimationFrame(syncButton);
+}
+
+function switchPanel(){
+  if(!host.isStackedLayout() || state.jumpFrame !== null
+    || document.body.classList.contains('previewFullscreen') || document.body.classList.contains('fsLock')) return;
+  const target = currentPanel() === 'preview' ? 'editor' : 'preview';
+  // 탭과 접힘 상태는 유지하고, 떠나는 구역에서 보던 위치만 기억한다.
+  if(target === 'preview') state.editorOffset = window.scrollY - documentTop(sidebar);
+  else state.previewOffset = window.scrollY - documentTop(host.uiElements.previewArea);
+  const active = document.activeElement;
+  if(active && (document.getElementById('sidebar').contains(active) || host.uiElements.preview.contains(active))){
+    active.blur(); // 미리보기 편집을 확정하고 모바일 키보드를 닫는다.
+  }
+  host.flushPreview();
+  state.jumpFrame = requestAnimationFrame(() => {
+    state.jumpFrame = null;
+    if(!host.isStackedLayout()) return;
+    const area = target === 'preview' ? host.uiElements.previewArea : sidebar;
+    const offset = target === 'preview' ? state.previewOffset : state.editorOffset;
+    window.scrollTo({top:Math.max(0,documentTop(area) + offset),behavior:'auto'});
+    syncButton();
+  });
+}
+
+function reset(){
+  if(state.jumpFrame !== null) cancelAnimationFrame(state.jumpFrame);
+  state.jumpFrame = null;
+  state.editorOffset = 0;
+  state.previewOffset = 0;
+  scheduleSync();
+}
+
+function bindEvents(){
+  host.bindUIFeatureEvents('mobile-panel-navigation',() => {
+    button.addEventListener('click',switchPanel);
+    window.addEventListener('scroll',scheduleSync,{passive:true});
+    window.addEventListener('resize',scheduleSync);
+    window.visualViewport?.addEventListener('resize',scheduleSync);
+    window.visualViewport?.addEventListener('scroll',scheduleSync,{passive:true});
+    if(typeof ResizeObserver === 'function'){
+      const observer = new ResizeObserver(scheduleSync);
+      observer.observe(document.getElementById('sidebar'));
+      observer.observe(host.uiElements.previewArea);
+    }
+    syncButton();
+  });
+}
+return Object.freeze({bindEvents,reset});
+}
+
 function createPreviewSearch(host){
 // ---------- 미리보기 검색 (Ctrl/⌘+F) ----------
 // 미리보기 DOM 의 텍스트 노드에만 강조 span(.pvHit)을 끼워 넣는다.
@@ -1189,6 +1469,12 @@ const previewSearchState = {
   current:-1,
   // 삭제로 검색 결과가 잠시 없어져도 되돌리기 후 선택 결과를 다시 펼칠 수 있게 기억한다.
   lastActiveIndex:-1,
+  matches:[],
+  sources:[],
+  query:'',
+  scope:'',
+  settingsKey:'',
+  hitMatches:new WeakMap(),
   statusTimer:null,
   bound:false
 };
@@ -1212,13 +1498,6 @@ function pvScopeTextarea(){
 function pvScopeTextareas(){
   const ta = pvScopeTextarea();
   return ta ? [ta] : host.cardEditors.bodyCardTextareas();
-}
-
-function pvScopePreviewRoots(){
-  const ta = pvScopeTextarea();
-  if(!ta) return host.previewCardContexts().map(ctx => ctx.cardEl);
-  const ctx = host.previewCardContexts().find(item => item.ta === ta);
-  return ctx ? [ctx.cardEl] : [];
 }
 
 function pvRefreshScopeOptions(resetToAll){
@@ -1252,12 +1531,15 @@ function pvClearHits(){
   });
   previewSearchState.hits = [];
   previewSearchState.current = -1;
+  previewSearchState.matches = [];
+  previewSearchState.sources = [];
+  previewSearchState.hitMatches = new WeakMap();
 }
 
 // 한 출력 문단의 여러 텍스트 노드를 하나의 문자열처럼 검색한다.
 // 굵게·강조·원문 병행 span 경계를 가로지르는 검색어도 한 항목으로 표시하되,
 // 화자 이름표와 자동 장식은 원문 입력에 없는 글자이므로 검색에서 제외한다.
-function pvHighlightBlock(block, query){
+function pvBlockText(block){
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const nodes = [];
   let node;
@@ -1267,18 +1549,18 @@ function pvHighlightBlock(block, query){
     if(!node.data || (parent && parent.closest('[data-mosaic-speaker-label="true"], [data-mosaic-generated="true"], [data-mosaic-footer="true"], [data-mosaic-credit="true"], [data-mosaic-card-title="true"]'))) continue;
     nodes.push(node);
   }
-  if(!nodes.length) return [];
   const text = nodes.map(item => item.data).join('');
-  const matches = host.normalizedLiteralOffsets(text, query)
-    .map(start => ({ start, end:start + query.length }));
-  if(!matches.length) return [];
-
   const boundaries = [];
   let cursor = 0;
   nodes.forEach(textNode => {
     boundaries.push({ node:textNode, start:cursor, end:cursor + textNode.data.length });
     cursor += textNode.data.length;
   });
+  return {block,text,boundaries};
+}
+
+function pvHighlightBlock({boundaries}, matches){
+  if(!boundaries.length || !matches.length) return [];
   const locate = (position, startBoundary) => {
     for(let i = 0; i < boundaries.length; i++){
       const item = boundaries[i];
@@ -1303,6 +1585,7 @@ function pvHighlightBlock(block, query){
     span.className = 'pvHit';
     span.appendChild(range.extractContents());
     range.insertNode(span);
+    previewSearchState.hitMatches.set(span,match);
     hits.unshift(span);
   });
   return hits;
@@ -1328,11 +1611,25 @@ function pvApplySearch(keepPos){
   pvClearHits();
   const q = document.getElementById('pvFindInput').value;
   if(!previewSearchState.open || !q){ pvUpdateCount(); return; }
-  const roots = pvScopePreviewRoots();
-  if(!roots.length){ pvUpdateCount(); return; }
-  roots.forEach(root => {
-    host.previewSourceBlocks(root).forEach(block => {
-      previewSearchState.hits.push(...pvHighlightBlock(block, q));
+  const textareas = pvScopeTextareas();
+  const contexts = host.previewCardContexts();
+  previewSearchState.query = q;
+  previewSearchState.scope = document.getElementById('pvScopeSelect').value;
+  previewSearchState.settingsKey = JSON.stringify(host.getSettings());
+  textareas.forEach(ta => {
+    const context = contexts.find(item=>item.ta===ta);
+    const blocks = context ? host.previewSourceBlocks(context.cardEl).map(pvBlockText) : [];
+    const matches = host.searchSourceMatches(ta,q,blocks.map(item=>item.text),
+      (entry,index,count)=>!context || (blocks.length===count && host.previewSourceMatches(blocks[index].block,entry)));
+    previewSearchState.sources.push({ta,before:ta.value});
+    previewSearchState.matches.push(...matches);
+    const byEntry = new Map();
+    matches.forEach(match=>{
+      if(!byEntry.has(match.entry))byEntry.set(match.entry,[]);
+      byEntry.get(match.entry).push(match);
+    });
+    blocks.forEach((block,index)=>{
+      previewSearchState.hits.push(...pvHighlightBlock(block,byEntry.get(index) || []));
     });
   });
   if(previewSearchState.hits.length){
@@ -1390,34 +1687,34 @@ function closePreviewSearch(){
 }
 
 // ---------- 미리보기 대치 ----------
-// 현재 항목 대치: 강조 span(findBlockSource)으로 원본 카드·줄을 역추적하고,
-// 그 줄 안에서 몇 번째 일치인지(같은 줄에 속한 앞선 강조 수)를 세어 원본의 해당 위치만 바꾼다.
-// 미리보기 텍스트는 마커 제거·따옴표 정규화를 거치므로, 검색어가 그 변형에 걸치면
-// 원본에서 위치를 찾지 못할 수 있음 → 상태 메시지로 알리고 아무것도 바꾸지 않는다.
+// 검색 시 만든 후보를 공유하고, 원문·범위·설정이 바뀌면 먼저 다시 계산한다.
+function pvEnsureSearchCurrent(){
+  const textareas = pvScopeTextareas();
+  if(previewSearchState.query !== document.getElementById('pvFindInput').value
+    || previewSearchState.scope !== document.getElementById('pvScopeSelect').value
+    || previewSearchState.settingsKey !== JSON.stringify(host.getSettings())
+    || textareas.length !== previewSearchState.sources.length
+    || previewSearchState.sources.some((source,index)=>source.ta!==textareas[index] || source.before!==source.ta.value)){
+    const sources = previewSearchState.sources;
+    host.renderPreview();
+    if(previewSearchState.sources === sources) pvApplySearch(true);
+  }
+}
+
 function pvReplaceCurrent(){
   const q = document.getElementById('pvFindInput').value;
-  if(!q || !previewSearchState.hits.length) return;
+  if(!q) return;
+  pvEnsureSearchCurrent();
+  if(!previewSearchState.hits.length) return;
   if(previewSearchState.current < 0){ pvGo(1); return; }
   const r = document.getElementById('pvReplInput').value;
   const hit = previewSearchState.hits[previewSearchState.current];
-  if(!hit) return;
-  const src = host.findBlockSource(hit);
-  if(!src){ pvStatusFlash('본문 밖 — 대치 불가'); return; }
-  let k = 0;
-  for(let i = 0; i < previewSearchState.current; i++){
-    const s = host.findBlockSource(previewSearchState.hits[i]);
-    if(s && s.ta === src.ta && s.raw === src.raw) k++;
-  }
-  const lines = src.ta.value.split('\n');
-  const line = lines[src.raw] || '';
-  const settings = host.sourceMap.outputRuleLineSettings(src.ta,src.raw);
-  const sourceRange = host.sourceMap.findSourceRange(line, q, k, true, settings);
-  if(!sourceRange){ pvStatusFlash('원본 위치 확인 실패'); return; }
-  host.snapshotCards();
-  lines[src.raw] = host.sourceMap.replaceSourceRange(line, sourceRange, r, settings);
-  src.ta.value = lines.join('\n');
-  src.ta.dispatchEvent(new Event('input', { bubbles: true }));  // 리렌더 + 저장 + 강조 재적용
-  host.showUndoToast('1곳 변경.');
+  const match = previewSearchState.hitMatches.get(hit);
+  if(!match?.target){ pvStatusFlash('원본 위치 확인 실패'); return; }
+  const ta = match.ta;
+  const change = host.planSearchChange(ta.value,[match],r,raw=>host.outputRuleLineSettings(ta,raw));
+  if(!change){ pvStatusFlash('원본 위치 확인 실패'); return; }
+  host.applySourceChanges([{ta,...change}],'1곳 변경.',{input:true,activeTextarea:ta});
   if(previewSearchState.hits.length) pvMarkCurrent(true);
 }
 
@@ -1425,37 +1722,26 @@ function pvReplaceCurrent(){
 function pvReplaceAll(){
   const q = document.getElementById('pvFindInput').value;
   if(!q) return;
+  pvEnsureSearchCurrent();
   const r = document.getElementById('pvReplInput').value;
   const perTextarea = new Map();
 
-  // DOM 강조 위치가 아니라 원문의 '화면에 보이는 투영'을 직접 검색한다.
-  // 그래서 접기 내부도 빠지지 않고, 표제·꼬리말·화자 이름표와 문법 기호는 건드리지 않는다.
-  pvScopeTextareas().forEach(ta => {
-    const rows = new Map();
-    ta.value.split('\n').forEach((line, raw) => {
-      const matches = host.sourceMap.findAllSourceRanges(line, q, true, host.sourceMap.outputRuleLineSettings(ta,raw));
-      if(matches.length) rows.set(raw, matches);
-    });
-    if(rows.size) perTextarea.set(ta, rows);
+  // 접기·출력 숨김 카드도 기존 전체 대치 범위에 포함한다. 자동 장식은 후보에 없다.
+  previewSearchState.matches.forEach(match => {
+    if(!match.target) return;
+    if(!perTextarea.has(match.ta)) perTextarea.set(match.ta,[]);
+    perTextarea.get(match.ta).push(match);
   });
-
+  const changes = [];
   let n = 0;
-  perTextarea.forEach(rows => rows.forEach(atList => { n += atList.length; }));
+  for(const [ta,matches] of perTextarea){
+    const change = host.planSearchChange(ta.value,matches,r,raw=>host.outputRuleLineSettings(ta,raw));
+    if(!change){ pvStatusFlash('원본 위치 확인 실패'); return; }
+    changes.push({ta,...change});
+    n += change.count;
+  }
   if(!n){ pvStatusFlash('0 / 0'); return; }
-  host.snapshotCards();
-  perTextarea.forEach((rows, ta) => {
-    const lines = ta.value.split('\n');
-    rows.forEach((rangeList, raw) => {
-      let line = lines[raw] || '';
-      rangeList.sort((a, b) => b.start - a.start).forEach(range => {
-        line = host.sourceMap.replaceSourceRange(line, range, r, host.sourceMap.outputRuleLineSettings(ta,raw));
-      });
-      lines[raw] = line;
-    });
-    ta.value = lines.join('\n');
-  });
-  host.uiUpdateEffects.committedChange();
-  host.showUndoToast(n + '곳 변경.');
+  host.applySourceChanges(changes,n + '곳 변경.');
   if(previewSearchState.hits.length) pvMarkCurrent(true);
 }
 
@@ -1530,5 +1816,5 @@ pvApplySearch
 });
 }
 
-return Object.freeze({createPreviewLayout,createPreviewSearch});
+return Object.freeze({createPreviewLayout,createPreviewSearch,createMobilePanelNavigation});
 })();

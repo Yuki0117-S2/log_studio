@@ -9,8 +9,9 @@ const parts = Object.freeze(globalThis.MosaicUIParts);
 const {createSourceMapping,createPreviewSourceEdits} = parts.source;
 const {createCardEditors,createFullscreenEditor} = parts.editor;
 const {createPreviewInteractions} = parts.previewEdit;
-const {createPreviewLayout,createPreviewSearch} = parts.previewView;
+const {createPreviewLayout,createPreviewSearch,createMobilePanelNavigation} = parts.previewView;
 const {createCredit,createLibrary} = parts.library;
+const PARAGRAPH_CENTER_IDS = Object.freeze(['narrCenter','dialogueCenter','memoCenter','quoteCenter','headingCenter','bodyFoldTitleCenter']);
 
 // DEFAULT_STYLE is the single source for fresh controls and design resets.
 // Run before feature setup; restoring a draft later keeps its saved values.
@@ -38,9 +39,36 @@ function initializeStyleDefaults(root){
   }
 }
 initializeStyleDefaults(document);
+// 새 라벨의 초기값도 저장·복원과 같은 작업 기본값을 사용한다.
+for(const id of ['profileRelationshipHeading','profileSituationHeading']){
+  const input = document.getElementById(id);
+  input.defaultValue = MosaicState.WORK_FIELD_DEFAULTS[id];
+  input.value = input.defaultValue;
+}
 
 let appCommands = null;
 let initialized = false;
+
+// 작업 안내는 도움말과 분리하고, 같은 위치의 이전 자동 닫힘을 취소한다.
+const feedbackStatusTimers = new WeakMap();
+function setFeedbackStatus(target, message, state = 'info', duration = 0){
+  const element = typeof target === 'string' ? document.getElementById(target) : target;
+  if(!element) return;
+  clearTimeout(feedbackStatusTimers.get(element));
+  feedbackStatusTimers.delete(element);
+  element.style.removeProperty('color');
+  element.textContent = message == null ? '' : String(message);
+  element.dataset.state = element.textContent ? state : 'info';
+  if(duration > 0 && element.textContent){
+    const timer = setTimeout(() => {
+      if(feedbackStatusTimers.get(element) !== timer) return;
+      feedbackStatusTimers.delete(element);
+      element.textContent = '';
+      element.dataset.state = 'info';
+    }, duration);
+    feedbackStatusTimers.set(element, timer);
+  }
+}
 
 // One reader owns control-to-output settings and stored work fields; it never renders or writes controls.
 function createSettingsReader(host){
@@ -59,6 +87,8 @@ function getSettings(){
   const textFont = host.root.getElementById('textFont').value;
   const advancedOn = host.root.getElementById('advancedOn').checked;
   const coverImageStatus = host.root.getElementById('imageLoadStatus');
+  const parallelRecognitionMode = host.root.getElementById('parallelRecognitionMode').value;
+  const parallelTranslationLayout = host.root.getElementById('parallelTranslationLayout').value;
   const currentExtraProfileCount = extraProfileCount();
   return {
     imgOn: host.root.getElementById('imgOn').checked,
@@ -87,10 +117,11 @@ function getSettings(){
     charColor: host.root.getElementById('charColor').value,
     userColor: host.root.getElementById('userColor').value,
     emphasisColor: host.root.getElementById('emphasisColor').value,
-    parallelTranslationSoft: host.root.getElementById('parallelTranslationLayout').value !== 'off' && host.root.getElementById('parallelDialogueOn').checked,
+    parallelTranslationSoft: MosaicParser.bracketParallelEnabled({parallelRecognitionMode,parallelTranslationLayout}),
+    parallelRecognitionMode,
     parallelDialogueOn:host.root.getElementById('parallelDialogueOn').checked,
     parallelNarrationOn:host.root.getElementById('parallelNarrationOn').checked,
-    parallelTranslationLayout: host.root.getElementById('parallelTranslationLayout').value,
+    parallelTranslationLayout,
     parallelTranslationOrder: host.root.getElementById('parallelTranslationOrder').value === 'translation' ? 'translation' : 'original',
     parallelTranslationBrackets: host.root.getElementById('parallelTranslationBrackets').value === 'hide' ? 'hide' : 'show',
     charSpeakerOn: host.root.getElementById('charSpeakerOn').checked,
@@ -121,10 +152,11 @@ function getSettings(){
     subtitleCoupleSeparator: MosaicState.normalizeSubtitleCoupleSeparator(host.root.getElementById('subtitleCoupleSeparator').value),
     logSubtitle: host.root.getElementById('logSubtitle').value,
     profileOn: host.root.getElementById('profileOn').checked,
-    profileMinimal: host.root.getElementById('profileMinimal').checked,
+    profileDividerMinimal: host.root.getElementById('profileDividerMinimal').checked,
     profileCharOn: host.root.getElementById('profileCharOn').checked,
     profileUserOn: host.root.getElementById('profileUserOn').checked,
-    profileCommonOn: host.root.getElementById('profileCommonOn').checked,
+    profileRelationshipOn: host.root.getElementById('profileRelationshipOn').checked,
+    profileSituationOn: host.root.getElementById('profileSituationOn').checked,
     profilePlacement: host.root.getElementById('profilePlacement').value,
     profileTextPosition: host.root.getElementById('profileTextPosition').value,
     profileStyle: host.root.getElementById('profileStyle').value,
@@ -163,7 +195,9 @@ function getSettings(){
     profileUserName: host.root.getElementById('profileUserName').value,
     profileUserDesc: host.root.getElementById('profileUserDesc').value,
     profileUserTags: host.root.getElementById('profileUserTags').value,
+    profileRelationshipHeading: host.root.getElementById('profileRelationshipHeading').value,
     profileRelationship: host.root.getElementById('profileRelationship').value,
+    profileSituationHeading: host.root.getElementById('profileSituationHeading').value,
     profileSituation: host.root.getElementById('profileSituation').value,
     paragraphGap: host.root.getElementById('paragraphGap').value,
     narrDialogueGap: host.root.getElementById('narrDialogueGap').value,
@@ -177,14 +211,14 @@ function getSettings(){
     bgColor: host.root.getElementById('bgColor').value,
     advancedOn,
     hrShape: advancedOn ? host.root.getElementById('hrShape').value : 'solid',
-    hrOpacity: advancedOn ? host.root.getElementById('hrOpacity').value : '50',
+    hrOpacity: advancedOn ? host.root.getElementById('hrOpacity').value : MosaicState.DEFAULT_STYLE.hrOpacity,
     hrLength: advancedOn ? host.root.getElementById('hrLength').value : '100',
     hrVerticalSpace: advancedOn ? host.root.getElementById('hrVerticalSpace').value : '26',
     hr2Shape: advancedOn ? host.root.getElementById('hr2Shape').value : 'star',
     hr2Opacity: advancedOn ? host.root.getElementById('hr2Opacity').value : '50',
     hr2VerticalSpace: advancedOn ? host.root.getElementById('hr2VerticalSpace').value : '48',
     hr3Shape: advancedOn ? host.root.getElementById('hr3Shape').value : 'dots',
-    hr3Opacity: advancedOn ? host.root.getElementById('hr3Opacity').value : '50',
+    hr3Opacity: advancedOn ? host.root.getElementById('hr3Opacity').value : MosaicState.DEFAULT_STYLE.hr3Opacity,
     hr3VerticalSpace: advancedOn ? host.root.getElementById('hr3VerticalSpace').value : '36',
     gapHeight: advancedOn ? host.root.getElementById('gapHeight').value : '48',
     coverVerticalSpace: advancedOn ? host.root.getElementById('coverVerticalSpace').value : '0',
@@ -212,7 +246,7 @@ function getSettings(){
     cardTitleOrnamentOpacity: advancedOn && host.root.getElementById('foldTitleDecorationOn').checked
       ? host.root.getElementById('cardTitleOrnamentOpacity').value : '50',
     foldAutoNumberStyle: advancedOn && host.root.getElementById('foldTitleAutoNumber').checked
-      ? host.root.getElementById('foldAutoNumberStyle').value : 'arabic',
+      ? host.root.getElementById('foldAutoNumberStyle').value : MosaicState.DEFAULT_STYLE.foldAutoNumberStyle,
     creditBorderOn: advancedOn && host.root.getElementById('creditBorderOn').checked,
     creditTransparentOn: advancedOn && host.root.getElementById('creditTransparentOn').checked,
     narrIndent: host.root.getElementById('narrIndent').checked,
@@ -319,7 +353,7 @@ function syncRenderInputs(cards){
   syncUIControlsWhenChanged('preview-style', () => uiControlValues(['cardLayout','cardBorderOn']),
     host.syncPreviewCardStyles);
   syncUIControlsWhenChanged('paragraph', () => [
-    uiControlValues(['narrIndent','commentWidth','commentAlign']),
+    uiControlValues(['narrIndent',...PARAGRAPH_CENTER_IDS,'commentWidth','commentAlign']),
     host.hasMarkdownCardContent(), host.hasMemoCardContent(), host.hasQuoteCardContent(), host.hasBodyFoldTitleContent(),
     Boolean(document.querySelector('#cardEditors .commentEditor'))
   ], host.syncParagraphSettingsUI);
@@ -342,8 +376,9 @@ function syncCardLayoutCheckbox(){
 }
 
 function profileItemGapBasePx(){
-  if(document.getElementById('profileStyle').value !== 'showcase') return 10;
+  const profileStyle = document.getElementById('profileStyle').value;
   const photoBackgroundOn = document.getElementById('profileImageBackgroundOn').checked;
+  if(profileStyle !== 'showcase') return 10;
   const prefixes = ['profileChar','profileUser',
     ...MosaicState.EXTRA_PROFILE_SLOTS.filter(slot => slot <= host.extraProfileCount() + 2).map(MosaicState.extraProfilePrefix)];
   const visible = prefixes.filter(prefix => document.getElementById(`${prefix}On`).checked
@@ -518,6 +553,134 @@ syncRenderInputs
 });
 }
 
+// 규칙의 임시 입력은 이 기능만 관리한다. 확정 전에는 저장 원본을 바꾸지 않는다.
+function createOutputRuleEditing(host){
+  let active = null;
+  let errorKind = null;
+
+  function clearError(){
+    if(errorKind) host.setStatus(errorKind, '');
+    errorKind = null;
+  }
+
+  function editResult(kind, original, field, value){
+    const rules = host.readRules(kind);
+    const rule = rules.find(item => item.id === original.id);
+    if(!rule || rule.from !== original.from || rule.to !== original.to) return {stale:true};
+    const next = {...rule, [field]:kind === 'name' ? value.trim() : value};
+    if(!next.from || (kind === 'name' && !next.to)){
+      return {error:kind === 'name' ? '현재 이름과 새 이름을 모두 입력해 주세요.' : '찾을 키워드를 입력해 주세요.'};
+    }
+    if(next.from.length > 80 || next.to.length > 80) return {error:'규칙의 문구는 각각 80자까지 입력할 수 있습니다.'};
+    if(next.from === next.to) return {error:'바꾸기 전후의 문구를 다르게 입력해 주세요.'};
+    if(rules.some(item => item.id !== rule.id && item.from === next.from)) return {error:'같은 찾을 문구의 규칙이 있습니다.'};
+    return {rules, rule, next, changed:next.from !== rule.from || next.to !== rule.to};
+  }
+
+  function bindText(node, original, field, kind, refresh){
+    const label = kind === 'name' ? '이름' : '키워드';
+    const fieldLabel = field === 'from' ? '찾을 문구' : '바꿀 문구';
+    node.tabIndex = 0;
+    node.setAttribute('role', 'button');
+    node.setAttribute('aria-label', `${label} 규칙 ${fieldLabel} 수정`);
+    function start(){
+      if(active) active.finish(false);
+      if(active) return; // 조합 중인 이전 입력이 끝나기 전에 새 편집기로 교체하지 않는다.
+      if(!node.isConnected) return;
+      clearError();
+      const initial = {...original};
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'replacementRuleInput';
+      input.maxLength = 80;
+      input.value = initial[field];
+      input.setAttribute('aria-label', `${label} 규칙 ${fieldLabel}`);
+      input.title = 'Enter 적용 · Esc 취소';
+      let finished = false;
+      let composing = false;
+      let pendingFinish = null;
+      let finishTimer = null;
+      function finish(cancel, keepInvalid = false, returnFocus = false, forceComposition = false){
+        if(finished) return;
+        if(!cancel && composing && !forceComposition){
+          pendingFinish = [false, keepInvalid, returnFocus];
+          return;
+        }
+        clearTimeout(finishTimer);
+        finishTimer = null;
+        pendingFinish = null;
+        const result = !cancel && input.isConnected ? editResult(kind, initial, field, input.value) : {};
+        if(result.error){
+          if(keepInvalid){
+            errorKind = kind;
+            host.setStatus(kind, result.error);
+            input.setAttribute('aria-invalid', 'true');
+            return;
+          }
+        }
+        finished = true;
+        active = null;
+        if(input.isConnected) input.replaceWith(node);
+        if(result.changed){
+          host.snapshot();
+          Object.assign(result.rule, result.next);
+          host.writeRules(kind, result.rules);
+          Object.assign(original, result.next);
+          refresh();
+          host.changed();
+          host.feedback(`${label} 규칙 수정 · 입력 원문 유지.`);
+        }
+        if(cancel) clearError();
+        if(returnFocus && node.isConnected) node.focus();
+      }
+      active = {input, finish};
+      node.replaceWith(input);
+      input.addEventListener('compositionstart', () => { composing = true; });
+      input.addEventListener('compositionend', () => {
+        composing = false;
+        if(finished || !pendingFinish) return;
+        const args = pendingFinish;
+        finishTimer = setTimeout(() => finish(...args), 0);
+      });
+      input.addEventListener('blur', () => finish(false));
+      input.addEventListener('input', () => {
+        clearError();
+        input.removeAttribute('aria-invalid');
+      });
+      input.addEventListener('keydown', event => {
+        if(event.isComposing || event.keyCode === 229 || host.isComposing()) return;
+        if(event.key === 'Enter' || event.key === 'Escape'){
+          event.preventDefault();
+          event.stopPropagation();
+          finish(event.key === 'Escape', true, true);
+        }
+      });
+      input.focus();
+      input.select();
+    }
+    node.addEventListener('click', start);
+    node.addEventListener('keydown', event => {
+      if(event.key === 'Enter' || event.key === ' '){ event.preventDefault(); start(); }
+    });
+  }
+
+  function discard(root){
+    if(active && (!root || root.contains(active.input))) active.finish(true);
+    if(!root) clearError();
+  }
+  // 모바일 앱 전환에서도 확정한 뒤 기존 초안 저장 경로를 사용한다.
+  window.addEventListener('pagehide', () => { if(active) active.finish(false, false, false, true); });
+  document.addEventListener('visibilitychange', () => {
+    if(document.visibilityState === 'hidden' && active) active.finish(false, false, false, true);
+  });
+  function commit(){
+    if(host.isComposing()) return false;
+    if(active) active.finish(false);
+    return !active;
+  }
+  return {bindText, discard, commit};
+}
+
 // ---------- 카드·미리보기·검색·전체 화면 ----------
 const core = (() => {
 const settingsReader = createSettingsReader({
@@ -539,6 +702,20 @@ function normalizeStandaloneHrInput(ta){
   return true;
 }
 
+function applySourceChanges(changes, message, {input = false, activeTextarea = null} = {}){
+  if(!changes.length) return false;
+  if(changes.some(change=>!change.ta.isConnected || change.ta.value!==change.before)){
+    uiUpdateEffects.renderNow(); return false;
+  }
+  appCommands.snapshotCards();
+  changes.forEach(change=>{ change.ta.value=change.after; });
+  if(activeTextarea)cardEditors.setActiveTextarea(activeTextarea);
+  if(input && changes.length===1) changes[0].ta.dispatchEvent(new Event('input',{bubbles:true}));
+  else uiUpdateEffects.committedChange();
+  showUndoToast(message);
+  return true;
+}
+
 function generateHTML(includeRestoreState = false, prebuiltOutput){
   const rawOutput = prebuiltOutput === undefined
     ? MosaicRenderer.buildCard(settingsReader.getSettings(), MosaicUI.cards.all())
@@ -546,6 +723,7 @@ function generateHTML(includeRestoreState = false, prebuiltOutput){
   const output = MosaicRenderer.stripEditorOutputMetadata(rawOutput);
   if(!includeRestoreState) return output;
   const restoreMeta = MosaicStorage.RESTORE_META_PREFIX + MosaicStorage.encodeRestoreState(MosaicUI.work.collectSlot()) + MosaicStorage.RESTORE_META_SUFFIX + '\n';
+  if(restoreMeta.length > MosaicStorage.MAX_RESTORE_BYTES) throw new Error('복원 정보가 32MB를 넘어 HTML 백업을 저장하지 못했습니다. 보관함 원본 백업을 확인해 주세요.');
   return restoreMeta + output;
 }
 
@@ -592,9 +770,9 @@ const uiElements = Object.freeze({
 // 조각로그 v1.9.0 미리보기 렌더 조정기.
 function renderOutputViews(settings, cards){
   const previewHTML = MosaicRenderer.buildCard(settings, cards);
+  renderPreview(previewHTML, {settings,cards});
   const html = generateHTML(false, previewHTML);
   document.getElementById('codeBox').value = html;
-  renderPreview(previewHTML, {settings,cards});
   controlSync.syncPreviewPalette();
 }
 
@@ -628,6 +806,7 @@ function schedulePreviewFocusAfterRender(){
 
 const previewRenderState = {
   frame:0,
+  deferred:false,
   revision:0,
   sourceHTML:'',
   countPending:false,
@@ -635,6 +814,11 @@ const previewRenderState = {
 };
 
 function performRender(){
+  if(previewInteractions.hasUncommittedDirectEdit()){
+    previewRenderState.deferred = true;
+    return;
+  }
+  previewRenderState.deferred = false;
   previewRenderState.revision += 1;
   const cards = cardEditors.getCards();
   controlSync.syncRenderInputs(cards);
@@ -669,6 +853,10 @@ function scheduleRender(beforeFrame = null){
     if(check && check() === false) return;
     performRender();
   });
+}
+
+function resumeDeferredRender(){
+  if(previewRenderState.deferred && !previewInteractions.hasUncommittedDirectEdit()) scheduleRender();
 }
 
 // UI는 렌더 예약과 DOM을 소유한다. 변경 후 렌더·카운터·저장 순서는
@@ -709,10 +897,41 @@ function syncSidebarFieldActive(){
   }
 }
 
+let composingWorkInput = null;
+let compositionSettledTimer = null;
+
+function isWorkInputComposing(){
+  return !!composingWorkInput?.isConnected;
+}
+
+function commitActiveWorkEdit(){
+  if(isWorkInputComposing()) return false;
+  if(!outputRuleEditing.commit()) return false;
+  return previewInteractions.commitActiveDirectEdit();
+}
+
 function bindGlobalUIEvents(){
   bindUIFeatureEvents('global', () => {
+    document.addEventListener('compositionstart', event => {
+      clearTimeout(compositionSettledTimer);
+      compositionSettledTimer = null;
+      composingWorkInput = event.target;
+    }, true);
+    document.addEventListener('compositionend', event => {
+      if(composingWorkInput !== event.target) return;
+      clearTimeout(compositionSettledTimer);
+      // compositionend 다음의 최종 input까지 같은 입력 작업으로 보호한다.
+      compositionSettledTimer = setTimeout(() => {
+        compositionSettledTimer = null;
+        composingWorkInput = null;
+        resumeDeferredRender();
+      }, 0);
+    }, true);
     document.addEventListener('focusin', syncSidebarFieldActive);
-    document.addEventListener('focusout', () => requestAnimationFrame(syncSidebarFieldActive));
+    document.addEventListener('focusout', () => requestAnimationFrame(() => {
+      syncSidebarFieldActive();
+      resumeDeferredRender();
+    }));
 
     window.addEventListener('error', event => {
       const bar = document.getElementById('errorBar');
@@ -869,6 +1088,7 @@ function bindPreviewInteractions(preview){
   previewInteractions.decoratePreviewCoverImageNavigation();
   previewInteractions.decoratePreviewProfileEditors();
   previewInteractions.decoratePreviewCreditEditors();
+  previewInteractions.decoratePreviewFooterEditor();
   previewInteractions.decoratePreviewCardTitlePositionLinks();
   previewLayout.decoratePreviewControls();
 }
@@ -931,8 +1151,9 @@ const POSITION_SYNC_KEY = 'mosaicPositionSync_v1';
 const positionSyncInput = document.getElementById('positionSyncOn');
 
 function positionSyncEnabled(){
-  // 전체화면 편집 중의 일시 중지는 사용자의 스위치나 저장값을 바꾸지 않는다.
+  // 모바일 세로 배치와 전체 화면의 일시 중지는 PC용 스위치·저장값을 바꾸지 않는다.
   return !!(positionSyncInput && positionSyncInput.checked)
+    && !previewLayout.isStackedLayout()
     && document.getElementById('fsOverlay').style.display !== 'block';
 }
 
@@ -952,6 +1173,14 @@ function syncPositionSyncFloatingUi(){
 
 function bindPositionSyncEvents(){
   bindUIFeatureEvents('position-sync', () => {
+    let stacked = previewLayout.isStackedLayout();
+    window.addEventListener('resize', () => {
+      const next = previewLayout.isStackedLayout();
+      if(next === stacked) return;
+      stacked = next;
+      cancelPendingPositionSync();
+      syncPositionSyncFloatingUi();
+    });
     positionSyncInput.addEventListener('change', () => {
       cancelPendingPositionSync();
       syncPositionSyncFloatingUi();
@@ -1011,8 +1240,8 @@ function previewPositionPairs(ta){
   if(comment){
     const ctx = previewInteractions.previewCommentContexts().find(item => item.ta === ta);
     if(!ctx) return [];
-    const entries = previewInteractions.commentDisplayEntries(ta), blocks = Array.from(ctx.commentEl.children);
-    return entries.length === blocks.length ? entries.map((entry,index) => ({element:blocks[index],entry,comment:true})) : [];
+    return (previewInteractions.commentRenderedEntries(ctx) || [])
+      .map(({entry,block}) => ({element:block,entry,comment:true}));
   }
   const ctx = previewInteractions.previewCardContexts().find(item => item.ta === ta);
   if(!ctx) return [];
@@ -1063,7 +1292,8 @@ function previewPositionCharacters(ta, pair){
     let display;
     if(pair.comment){
       const text = entry.parts[raw-entry.raw] || '', offset = Math.max(0,line.indexOf(text));
-      display = {text,map:Array.from({length:text.length},(_,i) => offset+i),ends:Array.from({length:text.length},(_,i) => offset+i+1)};
+      const projection = MosaicRenderer.commentTextProjection(text);
+      display = {text:projection.text,map:projection.map.map(at => offset+at),ends:projection.ends.map(at => offset+at)};
     }else{
       const renderedLine = entry.softBreak && raw !== rawLines.at(-1) ? line.replace(/\[BR\]\s*$/i,'') : line;
       display = sourceMap.outputSourceDisplayProjectionMap(renderedLine,sourceMap.outputRuleLineSettings(ta,raw));
@@ -1081,7 +1311,9 @@ function previewPositionCharacters(ta, pair){
       at += char.length;
     }
   }
-  const expected = MosaicParser.normalizeQuotes(pair.comment ? entry.parts.join('') : entry.projection || '').replace(/\s/g,'');
+  const expected = MosaicParser.normalizeQuotes(pair.comment
+    ? entry.parts.map(part => MosaicRenderer.commentTextProjection(part).text).join('')
+    : entry.projection || '').replace(/\s/g,'');
   if(!expected) return null;
   const text = characters.map(item => item.char).join('');
   const at = text.indexOf(expected);
@@ -1468,8 +1700,8 @@ function bindRangeEditorEvents(){
           ? Math.min(Number(range.max), Math.max(Number(range.min), value))
           : Number(range.value);
         range.value = String(safeValue);
-        editor.value = String(range.id === 'cardInlinePadding' || range.id === 'footerBodyGap'
-          ? Number(range.value) + base : Math.max(0, Number(range.value) + base));
+        editor.value = String(range.id === 'profileItemGap'
+          ? Math.max(0, Number(range.value) + base) : Number(range.value) + base);
         range.dispatchEvent(new Event('input', { bubbles:true }));
       });
     });
@@ -1484,8 +1716,10 @@ function selectedControlText(id){
 
 
 function syncDividerLengthControlState(){
+  const profileDividerOn = document.getElementById('profileOn').checked
+    && !document.getElementById('profileDividerMinimal').checked;
   const controls = [
-    ['coverDividerLength', document.getElementById('titleMinimal').checked],
+    ['coverDividerLength', document.getElementById('titleMinimal').checked && !profileDividerOn],
     ['cardDividerLength', !document.getElementById('foldDividerOn').checked]
   ];
   controls.forEach(([id, unavailable]) => {
@@ -1593,18 +1827,27 @@ function syncDesignSummaryText(){
   const dialogue = selectedControlText('dlgStyle');
   const cardWidthSelect = document.getElementById('cardWidth');
   const cardWidth = parseInt(cardWidthSelect.value, 10) || 750;
-  const width = cardWidthSelect.selectedOptions[0]?.textContent.trim() || `${cardWidth}px`;
+  const width = [
+    `${cardWidth}px`,
+    document.getElementById('cardBorderOn').checked ? '외곽선' : '',
+    MosaicState.normalizeCardLayout(document.getElementById('cardLayout').value) === 'unified' ? '이어보기' : ''
+  ].filter(Boolean).join(' · ');
   previewLayout.syncDesktopPreviewWidth();
   previewLayout.syncPreviewToolbarLabel();
   document.getElementById('typographyDesignSummary').textContent =
     `${font} · 본문 ${document.getElementById('narrSize').value}px · 제목 ${document.getElementById('titleSize').value}px`;
-  const parallelLayout = selectedControlText('parallelTranslationLayout');
   document.getElementById('dialogueDesignSummary').textContent = dialogue;
-  const parallelOff = !document.getElementById('parallelDialogueOn').checked && !document.getElementById('parallelNarrationOn').checked;
-  document.getElementById('parallelTranslationSummary').textContent = parallelOff ? '미적용'
-    : `${parallelLayout} · ${selectedControlText('parallelTranslationOrder')}`;
-  const parallelOptions = document.getElementById('parallelTranslationOptions');
-  parallelOptions.hidden = parallelOff;
+  const recognition = document.getElementById('parallelRecognitionMode').value;
+  const active = recognition === 'bracket' || recognition === 'paragraph';
+  document.getElementById('parallelTranslationSummary').textContent = active
+    ? `${selectedControlText('parallelRecognitionMode')} · ${selectedControlText('parallelTranslationOrder')}` : '미적용';
+  document.getElementById('parallelTranslationOptions').hidden = !active;
+  document.getElementById('parallelTranslationLayoutRow').hidden = !active || recognition !== 'bracket';
+  document.getElementById('parallelTranslationBracketsRow').hidden = !active || recognition !== 'bracket';
+  document.getElementById('parallelTranslationHelp').hidden = recognition === 'off';
+  document.querySelectorAll('#parallelTranslationHelp [data-parallel-help]').forEach(item=>{
+    item.hidden = item.dataset.parallelHelp !== 'common' && item.dataset.parallelHelp !== recognition;
+  });
   document.getElementById('layoutDesignSummary').textContent = width;
 
   const imageOn = document.getElementById('imgOn').checked;
@@ -1614,14 +1857,14 @@ function syncDesignSummaryText(){
 
   const titleOn = document.getElementById('logTitleOn').checked;
   document.getElementById('titleCoverSummary').textContent = titleOn
-    ? (document.getElementById('titleMinimal').checked ? '미니멀' : '일반')
+    ? (document.getElementById('titleMinimal').checked ? '구분선 숨김' : '구분선 표시')
     : '';
   const profileOn = document.getElementById('profileOn').checked;
   const profilePlacementSummary = document.getElementById('profilePlacement').value === 'top'
     ? '최상단'
     : selectedControlText('profilePlacement');
   document.getElementById('profileCoverSummary').textContent = profileOn
-    ? `${selectedControlText('profileStyle')} · ${document.getElementById('profileMinimal').checked ? '미니멀' : '일반'} · ${profilePlacementSummary}`
+    ? `${selectedControlText('profileStyle')}${document.getElementById('profileDividerMinimal').checked ? ' · 선 숨김' : ''} · ${profilePlacementSummary}`
     : '';
 
   const footerAuthorSummary = document.getElementById('footerAuthor').value.trim();
@@ -1699,11 +1942,18 @@ const PROFILE_ENTITY_CONFIGS = [
       resetValues:{ [`${prefix}Role`]:'CHAR', [`${prefix}Name`]:'', [`${prefix}Tags`]:'', [`${prefix}Desc`]:'', [`${prefix}Image`]:'', [`${prefix}Scale`]:'100', [`${prefix}X`]:'50', [`${prefix}Y`]:'50' } };
   }),
   {
-    label:'관계와 상황', toggleId:'profileCommonOn', groupId:'profileCommonGroup', resetButtonId:'profileCommonResetBtn',
-    controlIds:['profileRelationship1','profileRelationship2','profileRelationship3','profileSituation'],
-    resetValues:{ profileRelationship:'', profileSituation:'' },
-    emptyMessage:'관계와 상황은 이미 초기 상태입니다.',
-    completeMessage:'관계와 상황을 초기화했습니다.'
+    label:'관계', toggleId:'profileRelationshipOn', groupId:'profileRelationshipGroup', resetButtonId:'profileRelationshipResetBtn',
+    controlIds:['profileRelationshipHeading','profileRelationship1','profileRelationship2','profileRelationship3'],
+    resetValues:{ profileRelationshipHeading:MosaicState.WORK_FIELD_DEFAULTS.profileRelationshipHeading, profileRelationship:'' },
+    emptyMessage:'관계는 이미 초기 상태입니다.',
+    completeMessage:'관계를 초기화했습니다.'
+  },
+  {
+    label:'상황', toggleId:'profileSituationOn', groupId:'profileSituationGroup', resetButtonId:'profileSituationResetBtn',
+    controlIds:['profileSituationHeading','profileSituation'],
+    resetValues:{ profileSituationHeading:MosaicState.WORK_FIELD_DEFAULTS.profileSituationHeading, profileSituation:'' },
+    emptyMessage:'상황은 이미 초기 상태입니다.',
+    completeMessage:'상황을 초기화했습니다.'
   }
 ];
 
@@ -1938,7 +2188,7 @@ const SIDEBAR_OUTPUT_IDS = new Set([...MosaicState.WORK_FIELDS, ...MosaicState.S
 
 // 표시 여부에 따라 미리보기 높이가 크게 바뀌는 옵션들.
 // 위치 맞추기가 꺼져 있으면 브라우저의 자동 스크롤 보정까지 취소해 현재 화면을 유지한다.
-const POSITION_PRESERVE_TOGGLE_IDS = new Set(['logTitleOn', 'titleMinimal', 'titleImageBackgroundOn', 'profileOn', 'profileMinimal', 'profileCharOn', 'profileUserOn', ...MosaicState.EXTRA_PROFILE_SLOTS.map(slot => `profileExtra${slot}On`), 'profileImageBackgroundOn', 'profileCommonOn', 'footerOn', 'creditOn', 'creditPlacement', 'cardLayout']);
+const POSITION_PRESERVE_TOGGLE_IDS = new Set(['logTitleOn', 'titleMinimal', 'titleImageBackgroundOn', 'profileOn', 'profileDividerMinimal', 'profileCharOn', 'profileUserOn', ...MosaicState.EXTRA_PROFILE_SLOTS.map(slot => `profileExtra${slot}On`), 'profileImageBackgroundOn', 'profileRelationshipOn', 'profileSituationOn', 'footerOn', 'creditOn', 'creditPlacement', 'cardLayout']);
 
 
 function previewProfileRoleTarget(role){
@@ -2000,10 +2250,11 @@ const PREVIEW_FOCUS_MAP = {
   xpos:       () => previewLayout.previewParts().image,
   ypos:       () => previewLayout.previewParts().image,
   profileOn:  () => previewLayout.previewParts().profile,
-  profileMinimal:() => previewLayout.previewParts().profile,
+  profileDividerMinimal:() => previewLayout.previewParts().profile,
   profileCharOn:() => previewProfileRoleTarget('bot'),
   profileUserOn:() => previewProfileRoleTarget('user'),
-  profileCommonOn:() => previewLayout.previewParts().profile,
+  profileRelationshipOn:() => previewLayout.previewParts().profile,
+  profileSituationOn:() => previewLayout.previewParts().profile,
   profilePlacement:() => previewLayout.previewParts().profile,
   profileTextPosition:() => previewLayout.previewParts().profile,
   profileImageBackgroundOn:() => previewLayout.previewParts().profile,
@@ -2026,7 +2277,9 @@ const PREVIEW_FOCUS_MAP = {
   profileUserRole: () => previewProfileFieldTarget('profileUserRole'),
   profileUserDesc: () => previewProfileFieldTarget('profileUserDesc'),
   profileUserTags: () => previewProfileFieldTarget('profileUserTags'),
+  profileRelationshipHeading:() => previewProfileFieldTarget('profileRelationshipHeading'),
   profileRelationship:() => previewProfileFieldTarget('profileRelationship'),
+  profileSituationHeading:() => previewProfileFieldTarget('profileSituationHeading'),
   profileSituation:() => previewProfileFieldTarget('profileSituation'),
   // 숨긴 뒤에는 대체 대상으로 마지막 카드 전체를 반환하지 않는다.
   // 큰 카드를 중앙 정렬하며 미리보기 스크롤이 튀는 것을 막고,
@@ -2116,6 +2369,14 @@ function syncParagraphSettingsUI(){
   );
   const commentWidth = MosaicState.normalizeCommentWidth(document.getElementById('commentWidth').value);
   const commentAlign = MosaicState.normalizeCommentAlign(document.getElementById('commentAlign').value);
+  const summary = document.getElementById('paragraphSettingsSummary');
+  const summaryText = [
+    narrIndent ? '들여쓰기' : '',
+    PARAGRAPH_CENTER_IDS.some(id => document.getElementById(id).checked) ? '가운데' : '',
+    commentWidth !== 'default' || commentAlign !== 'left' ? '코멘트' : ''
+  ].filter(Boolean).join(' · ');
+  summary.hidden = !summaryText;
+  if(summary.textContent !== summaryText) summary.textContent = summaryText;
   press('commentWidthDefault', commentWidth === 'default');
   press('commentWidthCard', commentWidth === 'card');
   press('commentAlignLeft', commentAlign === 'left');
@@ -2229,6 +2490,12 @@ function bindSidebarOutputEvents(){
       }else if(PREVIEW_FOCUS_MAP[id]){
         target = PREVIEW_FOCUS_MAP[id]();
       }
+      if(target) scrollPreviewIfNeeded(target, true);
+    });
+
+    document.getElementById('footerGroup').addEventListener('focusin', event => {
+      if(event.target.id !== 'footerAuthor' || !positionSyncEnabled()) return;
+      const target = previewLayout.previewVisibleFooterElement();
       if(target) scrollPreviewIfNeeded(target, true);
     });
 
@@ -2418,13 +2685,13 @@ function bindCoverAndPresetEvents(){
       });
     });
 
-    // BOT·USER·관계가 자체 OFF일 때도 첫 입력으로 해당 항목을 켠다.
+    // 인물·관계·상황이 자체 OFF일 때도 첫 입력으로 해당 항목만 켠다.
     PROFILE_ENTITY_CONFIGS.forEach(config => {
       const body = document.querySelector(`#${config.groupId} > .profileSubBody`);
       const toggle = document.getElementById(config.toggleId);
       bindVisibilityActivation(body, toggle);
     });
-    ['imgOn','logTitleOn','profileOn','profileCharOn','profileUserOn',...MosaicState.EXTRA_PROFILE_SLOTS.map(slot => `profileExtra${slot}On`),'profileCommonOn','footerOn','creditOn'].forEach(id => {
+    ['imgOn','logTitleOn','profileOn','profileCharOn','profileUserOn',...MosaicState.EXTRA_PROFILE_SLOTS.map(slot => `profileExtra${slot}On`),'profileRelationshipOn','profileSituationOn','footerOn','creditOn'].forEach(id => {
       document.getElementById(id).addEventListener('change', syncCoverControlState);
     });
 
@@ -2472,11 +2739,127 @@ function captureDraftUiState(){
   };
 }
 
+// 복원 실패에만 쓰는 화면 문맥이다. DOM 경로·카드 식별자는 저장 자료에 넣지 않는다.
+function restoreNodePath(root, node){
+  const path = [];
+  while(node && node !== root){
+    path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+    node = node.parentNode;
+  }
+  return node === root ? path : null;
+}
+
+function nodeAtRestorePath(root, path){
+  return path && path.reduce((node, index) => node?.childNodes[index], root);
+}
+
+function captureWorkRestoreContext(){
+  const editors = Array.from(uiElements.cardEditors.children);
+  const active = cardEditors.activeTextarea();
+  const focused = document.activeElement;
+  const focusEditor = focused?.closest('.cardEditor');
+  const focusRoot = focusEditor || (uiElements.preview.contains(focused) ? uiElements.preview : null);
+  const selection = window.getSelection();
+  const range = focusRoot && focused?.hasAttribute('contenteditable') && selection?.rangeCount
+    ? selection.getRangeAt(0) : null;
+  return {
+    activeEditor: (active?.__mirror || active)?.closest('.cardEditor')?.dataset.editorIdentity,
+    fullscreen: fullscreen.captureFullscreenContext(),
+    focus: {
+      editor:focusEditor?.dataset.editorIdentity, root:focusRoot === uiElements.preview ? 'preview' : null,
+      path:focusRoot ? restoreNodePath(focusRoot, focused) : null, id:focusRoot ? null : focused?.id,
+      start:focused?.selectionStart, end:focused?.selectionEnd, direction:focused?.selectionDirection,
+      pendingHTML:focused?.hasAttribute('contenteditable') ? focused.innerHTML : null,
+      range:range && focused.contains(range.startContainer) && focused.contains(range.endContainer)
+        ? {start:restoreNodePath(focused,range.startContainer), startOffset:range.startOffset,
+          end:restoreNodePath(focused,range.endContainer), endOffset:range.endOffset} : null
+    },
+    editors:editors.map(editor => {
+      const textarea = editor.querySelector('textarea');
+      return {id:editor.dataset.editorIdentity, collapsed:editor.classList.contains('isCollapsed'),
+        start:textarea.selectionStart, end:textarea.selectionEnd, direction:textarea.selectionDirection,
+        top:textarea.scrollTop, left:textarea.scrollLeft};
+    }),
+    folds:Array.from(uiElements.preview.querySelectorAll('details'), detail => detail.open),
+    scroll:['sidebar','previewArea','fsTextarea'].map(id => {
+      const element = document.getElementById(id);
+      return {id, top:element.scrollTop, left:element.scrollLeft};
+    }),
+    page:{x:window.scrollX, y:window.scrollY},
+    theme:library.captureThemeSelection()
+  };
+}
+
+let workRestoreScrollFrame = 0;
+
+function restoreWorkRestoreContext(context){
+  library.restoreThemeSelection(context.theme);
+  const editors = new Map(Array.from(uiElements.cardEditors.children, editor => [editor.dataset.editorIdentity, editor]));
+  context.editors.forEach(state => {
+    const editor = editors.get(state.id);
+    if(!editor) return;
+    if(editor.classList.contains('isCollapsed') !== state.collapsed) editor.querySelector('.collapseCtl').click();
+    editor.querySelector('textarea').setSelectionRange(state.start, state.end, state.direction);
+  });
+  uiElements.preview.querySelectorAll('details').forEach((detail, index) => { detail.open = !!context.folds[index]; });
+  previewLayout.syncPreviewFoldControls();
+  if(context.fullscreen){
+    const editor = editors.get(context.fullscreen.id);
+    if(editor && document.getElementById('fsOverlay').style.display !== 'block'){
+      fullscreen.openFullscreen(editor.querySelector('textarea'), editor.querySelector('.cardNum')?.textContent || '본문', editor);
+    }
+    fullscreen.restoreFullscreenContext(context.fullscreen);
+  }
+  const focus = context.focus;
+  const focusRoot = focus.editor ? editors.get(focus.editor) : (focus.root ? uiElements.preview : null);
+  const focused = focusRoot ? nodeAtRestorePath(focusRoot, focus.path) : document.getElementById(focus.id);
+  if(focused?.isConnected){
+    focused.focus({preventScroll:true});
+    if(Number.isInteger(focus.start) && typeof focused.setSelectionRange === 'function'){
+      focused.setSelectionRange(focus.start, focus.end, focus.direction);
+    }
+    if(focus.pendingHTML !== null && focused.hasAttribute('contenteditable')){
+      focused.innerHTML = focus.pendingHTML;
+      focused.dispatchEvent(new Event('input', {bubbles:true}));
+      const start = focus.range && nodeAtRestorePath(focused, focus.range.start);
+      const end = focus.range && nodeAtRestorePath(focused, focus.range.end);
+      if(start && end){
+        const range = document.createRange();
+        range.setStart(start, focus.range.startOffset); range.setEnd(end, focus.range.endOffset);
+        const selection = window.getSelection();
+        selection.removeAllRanges(); selection.addRange(range);
+      }
+    }
+  }
+  const activeEditor = editors.get(context.activeEditor);
+  cardEditors.setActiveTextarea(context.fullscreen ? document.getElementById('fsTextarea') : activeEditor?.querySelector('textarea'));
+  const restoreScroll = () => {
+    context.editors.forEach(state => {
+      const textarea = editors.get(state.id)?.querySelector('textarea');
+      if(textarea){ textarea.scrollTop = state.top; textarea.scrollLeft = state.left; }
+    });
+    context.scroll.forEach(state => {
+      const element = document.getElementById(state.id);
+      element.scrollTop = state.top; element.scrollLeft = state.left;
+    });
+    window.scrollTo(context.page.x, context.page.y);
+  };
+  restoreScroll();
+  workRestoreScrollFrame = requestAnimationFrame(() => { workRestoreScrollFrame = 0; restoreScroll(); });
+}
+
 // 저장된 값과 입력 UI를 복원한다. 출력 렌더링과 초안 저장은 완료 단계에서 수행한다.
 function applyWorkState(data){
+  cancelAnimationFrame(workRestoreScrollFrame);
+  workRestoreScrollFrame = 0;
   previewInteractions.discardActiveDirectEdit();
+  outputRuleEditing.discard();
+  mobilePanelNavigation.reset();
   controlSync.invalidateControlSync();
-  const fields = data.fields || {};
+  const savedFields = data.fields || {};
+  const fields = MosaicState.normalizeRetiredCoverImageFields({
+    ...savedFields, ...MosaicState.savedProfileCommonVisibility(savedFields)
+  });
   MosaicState.WORK_FIELDS.forEach(id => {
     document.getElementById(id).value = fields[id] !== undefined ? fields[id] : MosaicState.WORK_FIELD_DEFAULTS[id];
   });
@@ -2487,6 +2870,7 @@ function applyWorkState(data){
   Object.entries(MosaicState.WORK_BOOLEAN_DEFAULTS).forEach(([id, fallback]) => {
     document.getElementById(id).checked = id === 'profileImageBackgroundOn'
       ? MosaicState.savedProfileImageBackgroundOn(fields)
+      : id === 'profileDividerMinimal' ? MosaicState.savedProfileDividerMinimal(fields)
       : (fields[id] !== undefined ? MosaicState.settingFlagOn(fields[id]) : fallback);
   });
   if(data.style && typeof data.style === 'object') library.applyStyleValues(data.style);
@@ -2515,7 +2899,7 @@ function finishWorkRestore(){
 
 // HTML·보관함 불러오기는 적용과 완료를 한 번에 수행한다.
 function applyWork(data){
-  appCommands.replaceWork(data);
+  return appCommands.replaceWork(data);
 }
 
 function dismissToast(){
@@ -2576,10 +2960,11 @@ function insertIntoBody(prefix, suffix, placeholder, label){
   // 마지막으로 포커스했던 카드에 삽입 (없으면 첫 카드)
   let ta = cardEditors.activeTextarea();
   const imageInsertion = !suffix && !placeholder && !!MosaicRenderer.parseBodyImageLine(prefix);
+  const foldInsertion = prefix === '[접기 제목]\n\n' && suffix === '\n\n[/접기]';
   const commentInsertion = prefix === ': ' && !suffix && !placeholder;
-  // 코멘트에는 이미지 삽입만 허용하고 나머지 본문 전용 문법은 계속 차단한다.
+  // 코멘트에는 이미지·부분접기 삽입만 허용하고 나머지 본문 전용 문법은 계속 차단한다.
   const sourceTextarea = ta && (ta.__mirror || ta);
-  if(sourceTextarea && sourceTextarea.closest('.commentEditor') && !imageInsertion) return;
+  if(sourceTextarea && sourceTextarea.closest('.commentEditor') && !imageInsertion && !foldInsertion) return;
   ta = ta || document.querySelector('#cardEditors .cardEditor:not(.commentEditor) textarea');
   if(!ta) return;
   cardEditors.setActiveTextarea(ta);
@@ -2732,16 +3117,7 @@ function applyTextareaFormat(ta, fmt){
 function escRe(s){ return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
 function normalizedLiteralOffsets(text, query){
-  if(!query) return [];
-  const hay = MosaicParser.normalizeQuotes(text).toLowerCase();
-  const needle = MosaicParser.normalizeQuotes(query).toLowerCase();
-  const offsets = [];
-  let p = hay.indexOf(needle);
-  while(p !== -1){
-    offsets.push(p);
-    p = hay.indexOf(needle, p + Math.max(1, needle.length));
-  }
-  return offsets;
+  return MosaicParser.literalMatchRanges(text, query).map(range => range.start);
 }
 
 
@@ -2788,8 +3164,7 @@ document.getElementById('tidyBtn').addEventListener('click', () => {
   } else {
     appCommands.discardUndoSnapshot();
     const st = document.getElementById('copyStatus');
-    st.textContent = '바꿀 항목 없음.';
-    setTimeout(() => { st.textContent = ''; }, 2500);
+    setFeedbackStatus(st, '바꿀 항목 없음.', 'info', 2500);
   }
 });
   });
@@ -2871,13 +3246,23 @@ function scrollCardIntoSidebar(ed, anchorTop = null, {alignStart = false} = {}){
 
 const NAME_RULE_LIMIT_MESSAGE = `이름 규칙은 최대 ${MosaicState.NAME_RULE_LIMIT}개까지 추가할 수 있습니다.`;
 
+const outputRuleEditing = createOutputRuleEditing({
+  isComposing:isWorkInputComposing,
+  readRules:kind => kind === 'name' ? nameRules() : keywordRules(),
+  writeRules:(kind, rules) => kind === 'name' ? saveNameRules(rules, false) : saveKeywordRules(rules, false),
+  snapshot:() => appCommands.snapshotCards(),
+  changed:() => uiUpdateEffects.committedChange(),
+  feedback:message => showUndoToast(message),
+  setStatus:(kind, message) => setFeedbackStatus(kind === 'name' ? 'nameStatus' : 'keywordStatus', message, message ? 'error' : 'info')
+});
+
 function nameRules(){
   return MosaicState.normalizeOutputRules(document.getElementById('nameRules').value, 'name');
 }
 
-function saveNameRules(rules){
+function saveNameRules(rules, renderList = true){
   document.getElementById('nameRules').value = JSON.stringify(rules);
-  renderNameRuleList();
+  if(renderList) renderNameRuleList();
   uiUpdateEffects.saveLater();
 }
 
@@ -2893,7 +3278,16 @@ function toggleOutputRule(id, enabled, kind){
   showUndoToast(`${kind === 'name' ? '이름' : '키워드'} 규칙 ${enabled ? '켜기' : '끄기'}.`);
 }
 
+function syncOutputRuleSummary(kind, rules){
+  const summary = document.getElementById(kind === 'name' ? 'nameRuleSummary' : 'keywordRuleSummary');
+  const text = rules.length ? `활성 규칙 ${rules.filter(rule => rule.enabled).length}개` : '';
+  summary.hidden = rules.length === 0;
+  if(summary.textContent !== text) summary.textContent = text;
+}
+
 function renderReplacementRuleItems(list, rules, label, undoRule, kind){
+  syncOutputRuleSummary(kind, rules);
+  outputRuleEditing.discard(list);
   list.replaceChildren();
   rules.forEach(rule => {
     const row = document.createElement('div');
@@ -2917,17 +3311,12 @@ function renderReplacementRuleItems(list, rules, label, undoRule, kind){
     text.className = 'keywordRuleText';
     const from = document.createElement('span');
     from.className = 'replacementRuleFrom';
-    from.textContent = rule.from;
-    from.title = rule.from;
     const arrow = document.createElement('span');
     arrow.className = 'replacementRuleArrow';
     arrow.textContent = '→';
     arrow.setAttribute('aria-hidden', 'true');
     const to = document.createElement('span');
     to.className = 'replacementRuleTo';
-    to.classList.toggle('isEmptyResult', rule.to === '' || /^\s+$/.test(rule.to));
-    to.textContent = rule.to === '' ? '삭제' : /^\s+$/.test(rule.to) ? `공백 ${rule.to.length}칸` : rule.to;
-    to.title = to.textContent;
     text.append(from, arrow, to);
     const undo = document.createElement('button');
     undo.type = 'button';
@@ -2936,6 +3325,18 @@ function renderReplacementRuleItems(list, rules, label, undoRule, kind){
     undo.title = '규칙 제거';
     undo.setAttribute('aria-label', `${rule.from} ${label} 규칙 제거`);
     undo.addEventListener('click', () => undoRule(rule.id));
+    const refresh = () => {
+      from.textContent = rule.from;
+      from.title = `${rule.from} · 클릭하여 수정`;
+      to.classList.toggle('isEmptyResult', rule.to === '' || /^\s+$/.test(rule.to));
+      to.textContent = rule.to === '' ? '삭제 처리' : /^\s+$/.test(rule.to) ? `공백 ${rule.to.length}칸` : rule.to;
+      to.title = `${to.textContent} · 클릭하여 수정`;
+      enabled.setAttribute('aria-label', `${rule.from} ${label} 규칙 적용`);
+      undo.setAttribute('aria-label', `${rule.from} ${label} 규칙 제거`);
+    };
+    refresh();
+    outputRuleEditing.bindText(from, rule, 'from', kind, refresh);
+    outputRuleEditing.bindText(to, rule, 'to', kind, refresh);
     row.append(switchLabel, text, undo);
     list.appendChild(row);
   });
@@ -2948,8 +3349,8 @@ function renderNameRuleList(){
   const atLimit = rules.length >= MosaicState.NAME_RULE_LIMIT;
   document.getElementById('nameReplaceBtn').disabled = atLimit;
   const status = document.getElementById('nameStatus');
-  if(atLimit) status.textContent = NAME_RULE_LIMIT_MESSAGE;
-  else if(status.textContent === NAME_RULE_LIMIT_MESSAGE) status.textContent = '';
+  if(atLimit) setFeedbackStatus(status, NAME_RULE_LIMIT_MESSAGE, 'error');
+  else if(status.textContent === NAME_RULE_LIMIT_MESSAGE) setFeedbackStatus(status, '', 'info');
   renderReplacementRuleItems(list, rules, '이름', undoNameRule, 'name');
 }
 
@@ -2959,12 +3360,12 @@ function addNameRule(){
   const from = fromEl.value.trim();
   const to = toEl.value.trim();
   const status = document.getElementById('nameStatus');
-  if(!from || !to){ status.textContent = '현재 이름과 새 이름을 모두 입력해 주세요.'; return; }
-  if(from === to){ status.textContent = '두 이름이 같아 적용하지 않았습니다.'; return; }
+  if(!from || !to){ setFeedbackStatus(status, '현재 이름과 새 이름을 모두 입력해 주세요.', 'error'); return; }
+  if(from === to){ setFeedbackStatus(status, '두 이름이 같아 적용하지 않았습니다.', 'error'); return; }
   const rules = nameRules();
-  if(rules.length >= MosaicState.NAME_RULE_LIMIT){ status.textContent = NAME_RULE_LIMIT_MESSAGE; return; }
+  if(rules.length >= MosaicState.NAME_RULE_LIMIT){ setFeedbackStatus(status, NAME_RULE_LIMIT_MESSAGE, 'error'); return; }
   if(rules.some(rule => rule.from === from)){
-    status.textContent = '같은 현재 이름의 규칙이 있습니다. 기존 규칙을 제거한 뒤 추가해 주세요.';
+    setFeedbackStatus(status, '같은 현재 이름의 규칙이 있습니다. 기존 규칙을 제거한 뒤 추가해 주세요.', 'error');
     return;
   }
   appCommands.snapshotCards();
@@ -2973,7 +3374,7 @@ function addNameRule(){
   fromEl.value = ''; toEl.value = ''; fromEl.focus();
   uiUpdateEffects.committedChange();
   showUndoToast('이름 규칙 추가 · 입력 원문 유지.');
-  status.textContent = '이름 규칙 추가됨';
+  setFeedbackStatus(status, '이름 규칙 추가됨', 'success');
   if(previewSearch.isOpen() && document.getElementById('pvFindInput').value === from){
     document.getElementById('pvFindInput').value = to;
     previewSearch.pvApplySearch(false);
@@ -2989,7 +3390,7 @@ function undoNameRule(id){
   uiUpdateEffects.committedChange();
   appCommands.recordCompletedAction(`'${rule.from} → ${rule.to}' 이름 규칙 제거.`);
   dismissToast();
-  document.getElementById('nameStatus').textContent = '';
+  setFeedbackStatus('nameStatus', '', 'info');
 }
 
 function bindNameRuleEvents(){
@@ -3000,7 +3401,7 @@ function bindNameRuleEvents(){
         input.value = button.dataset.nameFill;
         input.dispatchEvent(new Event('input', { bubbles:true }));
         input.focus();
-        document.getElementById('nameStatus').textContent = '';
+        setFeedbackStatus('nameStatus', '', 'info');
       });
     });
     document.getElementById('nameReplaceBtn').addEventListener('click', addNameRule);
@@ -3017,9 +3418,9 @@ function keywordRules(){
   return MosaicState.normalizeOutputRules(document.getElementById('keywordRules').value);
 }
 
-function saveKeywordRules(rules){
+function saveKeywordRules(rules, renderList = true){
   document.getElementById('keywordRules').value = JSON.stringify(rules);
-  renderKeywordRuleList();
+  if(renderList) renderKeywordRuleList();
   uiUpdateEffects.saveLater();
 }
 
@@ -3032,8 +3433,8 @@ function renderKeywordRuleList(){
   const status = document.getElementById('keywordStatus');
   if(addButton) addButton.disabled = atLimit;
   if(status){
-    if(atLimit) status.textContent = KEYWORD_RULE_LIMIT_MESSAGE;
-    else if(status.textContent === KEYWORD_RULE_LIMIT_MESSAGE) status.textContent = '';
+    if(atLimit) setFeedbackStatus(status, KEYWORD_RULE_LIMIT_MESSAGE, 'error');
+    else if(status.textContent === KEYWORD_RULE_LIMIT_MESSAGE) setFeedbackStatus(status, '', 'info');
   }
   renderReplacementRuleItems(list, rules, '키워드', undoKeywordRule, 'keyword');
 }
@@ -3045,17 +3446,17 @@ function addKeywordRule(){
   const deleting = document.getElementById('keywordAction').value === 'delete';
   const to = deleting ? '' : toEl.value;
   const st = document.getElementById('keywordStatus');
-  if(!from){ st.textContent = '찾을 키워드를 입력해 주세요.'; return; }
-  if(!deleting && !to){ st.textContent = '바꿀 키워드를 입력하거나 동작을 삭제로 선택해 주세요.'; return; }
-  if(from === to){ st.textContent = '두 키워드가 같아 치환하지 않았습니다.'; return; }
+  if(!from){ setFeedbackStatus(st, '찾을 키워드를 입력해 주세요.', 'error'); return; }
+  if(!deleting && !to){ setFeedbackStatus(st, '바꿀 키워드를 입력하거나 동작을 삭제로 선택해 주세요.', 'error'); return; }
+  if(from === to){ setFeedbackStatus(st, '두 키워드가 같아 치환하지 않았습니다.', 'error'); return; }
   const rules = keywordRules();
   if(rules.length >= MosaicState.KEYWORD_RULE_LIMIT){
-    st.textContent = KEYWORD_RULE_LIMIT_MESSAGE;
+    setFeedbackStatus(st, KEYWORD_RULE_LIMIT_MESSAGE, 'error');
     renderKeywordRuleList();
     return;
   }
   if(rules.some(r => r.from === from)){
-    st.textContent = '같은 찾을 키워드의 규칙이 있습니다. 기존 규칙을 제거한 뒤 추가해 주세요.';
+    setFeedbackStatus(st, '같은 찾을 키워드의 규칙이 있습니다. 기존 규칙을 제거한 뒤 추가해 주세요.', 'error');
     return;
   }
   appCommands.snapshotCards();
@@ -3064,7 +3465,7 @@ function addKeywordRule(){
   fromEl.value = ''; toEl.value = ''; fromEl.focus();
   uiUpdateEffects.committedChange();
   showUndoToast(`키워드 ${deleting ? '삭제' : '치환'} 규칙 추가 · 입력 원문 유지.`);
-  st.textContent = `${deleting ? '삭제' : '치환'} 규칙 추가됨`;
+  setFeedbackStatus(st, `${deleting ? '삭제' : '치환'} 규칙 추가됨`, 'success');
 }
 
 function undoKeywordRule(id){
@@ -3076,7 +3477,7 @@ function undoKeywordRule(id){
   uiUpdateEffects.committedChange();
   appCommands.recordCompletedAction(`'${rule.from}' 키워드 규칙 제거.`);
   dismissToast();
-  document.getElementById('keywordStatus').textContent = '';
+  setFeedbackStatus('keywordStatus', '', 'info');
 }
 
 function bindKeywordRuleEvents(){
@@ -3098,7 +3499,7 @@ function bindKeywordRuleEvents(){
       if(action.value === button.dataset.keywordAction) return;
       action.value = button.dataset.keywordAction;
       action.dispatchEvent(new Event('change'));
-      document.getElementById('keywordStatus').textContent = '';
+      setFeedbackStatus('keywordStatus', '', 'info');
     }));
     action.addEventListener('input', syncAction);
     action.addEventListener('change', syncAction);
@@ -3145,6 +3546,7 @@ function initUI(){
   bindPositionSyncEvents();
   previewLayout.bindPreviewFullscreenEvents();
   previewLayout.bindPreviewToolbarLayoutEvents();
+  mobilePanelNavigation.bindEvents();
   bindThemeChoiceEvents();
   bindColorInputEvents();
   bindCoverRangeLabelEvents();
@@ -3174,7 +3576,7 @@ function initUI(){
 }
 
 
-const plainPreviewState = {key:null,template:null};
+const plainPreviewState = {key:null,template:null,signatures:new WeakMap()};
 
 function plainPreviewKey(input){
   if(!input || previewSearch.isOpen() || uiElements.preview.contains(document.activeElement)
@@ -3197,13 +3599,22 @@ function patchPlainPreview(html,input){
   if(!previous || previousKey !== key) return false;
   const before=Array.from(previous.content.children), after=Array.from(next.content.children), actual=Array.from(uiElements.preview.children);
   if(before.length !== after.length || after.length !== actual.length) return false;
-  const signature=node=>node.nodeType===Node.TEXT_NODE ? node.nodeValue : node.outerHTML;
+  // 이 노드들은 화면에 붙이지 않는 비교용 템플릿이며 생성 후 변경하지 않는다.
+  // 지난 문단의 직렬화를 재사용하되 원문 연결은 아래에서 매번 갱신한다.
+  const signature = node => {
+    let value = plainPreviewState.signatures.get(node);
+    if(value === undefined){
+      value = node.nodeType === Node.TEXT_NODE ? node.nodeValue : node.outerHTML;
+      plainPreviewState.signatures.set(node, value);
+    }
+    return value;
+  };
   const attributes=element=>Array.from(element.attributes).map(a=>[a.name,a.value]);
   const plans=[];
   for(let i=0;i<after.length;i++){
     const oldRoot=before[i],newRoot=after[i],liveRoot=actual[i];
     if(!newRoot.hasAttribute('data-mosaic-card-index')){
-      if(oldRoot.outerHTML!==newRoot.outerHTML || liveRoot.tagName!==newRoot.tagName) return false;
+      if(signature(oldRoot)!==signature(newRoot) || liveRoot.tagName!==newRoot.tagName) return false;
       continue;
     }
     if(newRoot.tagName!=='DIV' || JSON.stringify(attributes(oldRoot))!==JSON.stringify(attributes(newRoot))) return false;
@@ -3288,6 +3699,7 @@ openFullscreen:(...args)=>fullscreen.openFullscreen(...args),
 previewCardStartForEditor,
 scrollCardIntoSidebar,
 scrollPreviewToCardEditor,
+showNoticeToast,
 showUndoToast,
 sourceMap,
 syncParagraphSettingsUI,
@@ -3305,7 +3717,6 @@ bindUIFeatureEvents,
 cancelPendingPositionSync,
 cardEditors,
 caretOffsetTop,
-escRe,
 insertBodyImage,
 insertIntoBody,
 normalizeStandaloneHrInput,
@@ -3316,25 +3727,33 @@ uiElements
 });
 
 const previewSearch = createPreviewSearch({
-snapshotCards:(...args)=>appCommands.snapshotCards(...args),
+applySourceChanges,
+planSearchChange:(...args)=>previewSourceEdits.planSearchChange(...args),
+getSettings:(...args)=>settingsReader.getSettings(...args),
 cardEditors,
 findBlockSource:(...args)=>previewInteractions.findBlockSource(...args),
-normalizedLiteralOffsets,
 previewCardContexts:(...args)=>previewInteractions.previewCardContexts(...args),
 previewSourceBlocks:(...args)=>previewInteractions.previewSourceBlocks(...args),
+previewSourceMatches:(...args)=>previewInteractions.previewSourceMatches(...args),
 refreshPreviewFloatingButtonLayout:(...args)=>previewLayout.refreshPreviewFloatingButtonLayout(...args),
-showUndoToast,
-sourceMap,
-uiUpdateEffects
+searchSourceMatches:sourceMap.searchSourceMatches,
+outputRuleLineSettings:sourceMap.outputRuleLineSettings,
+renderPreview:(...args)=>uiUpdateEffects.renderNow(...args)
 });
 
 const previewSourceEdits = createPreviewSourceEdits({
 sourceSegmentEditBounds:sourceMap.sourceSegmentEditBounds,
 messengerEditSourceBounds:sourceMap.messengerEditSourceBounds,
-replacePreviewBodyLine:sourceMap.replacePreviewBodyLine
+replacePreviewBodyLine:sourceMap.replacePreviewBodyLine,
+replacePreviewParallelBody:sourceMap.replacePreviewParallelBody,
+replacePreviewFormattedSegment:sourceMap.replacePreviewFormattedSegment,
+replaceSourceRange:sourceMap.replaceSourceRange
 });
 
 const previewInteractions = createPreviewInteractions({
+applySourceChanges,
+isComposing:isWorkInputComposing,
+resumeDeferredRender,
 sourceEdits:previewSourceEdits,
 snapshotCards:(...args)=>appCommands.snapshotCards(...args),
 setCreditItems:(...args)=>credit.setStoredCreditItems(...args),
@@ -3362,6 +3781,7 @@ uiUpdateEffects
 
 
 const previewLayout = createPreviewLayout({
+refreshOutputCode:()=>{document.getElementById('codeBox').value = generateHTML();},
 isDesktopLayoutMirrored:(...args)=>appCommands.isDesktopLayoutMirrored(...args),
 snapshotCards:(...args)=>appCommands.snapshotCards(...args),
 setPreviewArcaTheme:(...args)=>appCommands.setPreviewArcaTheme(...args),
@@ -3378,6 +3798,13 @@ syncCoverControlState,
 syncDesignSummaries,
 uiElements,
 uiUpdateEffects
+});
+
+const mobilePanelNavigation = createMobilePanelNavigation({
+bindUIFeatureEvents,
+isStackedLayout:previewLayout.isStackedLayout,
+uiElements,
+flushPreview:() => { if(previewRenderPending()) uiUpdateEffects.renderNow(); }
 });
 
 const controlSync = createControlSync({
@@ -3398,8 +3825,8 @@ readCards:(...args)=>cardEditors.getCards(...args),
 syncSegmentedChoice:(...args)=>library.syncSegmentedChoiceControl(...args)
 });
 
-return Object.freeze({...Object.freeze({
-...Object.freeze({init:initUI,
+return Object.freeze({
+init:initUI,
 cards:Object.freeze({
     add:cardEditors.addCard,
     clear:cardEditors.clearCardEditors,
@@ -3430,6 +3857,7 @@ preview:Object.freeze({
     setFullscreenSearchOpen:fullscreen.setFsSearchOpen,
     clearFullscreenSearch:fullscreen.fsClearSearch,
     hideSelectionToolbar:previewInteractions.hideSelToolbar,
+    commitActiveEdit:previewInteractions.commitActiveDirectEdit,
     revision:() => previewRenderState.revision,
     setDirectEditReady:ready => { previewInteractions.setReady(!!ready); }
   }),
@@ -3438,13 +3866,16 @@ work:Object.freeze({
     collectSlot:collectSlotWork,
     apply:applyWork,
     applyState:applyWorkState,
+    captureRestoreContext:captureWorkRestoreContext,
+    restoreContext:restoreWorkRestoreContext,
     finishRestore:finishWorkRestore
   }),
 feedback:Object.freeze({
     undo:showUndoToast,
     notice:showNoticeToast,
     open:openToast,
-    dismiss:dismissToast
+    dismiss:dismissToast,
+    status:setFeedbackStatus
   }),
 controls:Object.freeze({
     syncCover:syncCoverControlState,
@@ -3459,7 +3890,8 @@ controls:Object.freeze({
     renderKeywordRules:renderKeywordRuleList,
     selectedText:selectedControlText
   }),
-workspace:Object.freeze({ setInert:fullscreen.setWorkspaceInert })}),
+workspace:Object.freeze({ setInert:fullscreen.setWorkspaceInert }),
+editing:Object.freeze({ isComposing:isWorkInputComposing, commitActive:commitActiveWorkEdit }),
 FMT_RE:previewInteractions.FMT_RE,
 IS_MAC,
 MOD_KEY,
@@ -3472,8 +3904,9 @@ generateHTML,
 getSettings:settingsReader.getSettings,
 layoutPreviewFloatingButtons:previewLayout.layoutPreviewFloatingButtons,
 openFullscreen:fullscreen.openFullscreen,
-restoreEditorIdentities:cardEditors.restoreEditorIdentities
-}), bindFeatureEvents});
+restoreEditorIdentities:cardEditors.restoreEditorIdentities,
+bindFeatureEvents
+});
 })();
 
 // ---------- 크레딧 편집·세부 프리셋 UI ----------
@@ -3485,6 +3918,7 @@ styleChange:(...args)=>appCommands.changes.styleChange(...args)
 
 // ---------- 보관함·테마·설정 컨트롤 UI ----------
 const library = createLibrary({
+setStatus:setFeedbackStatus,
 setArchiveDrawerOpen:(...args)=>appCommands.setArchiveDrawerOpen(...args),
 committedChange:(...args)=>appCommands.changes.committedChange(...args),
 commitStyleHistory:(...args)=>appCommands.commitStyleHistory(...args),
@@ -3506,6 +3940,7 @@ return Object.freeze({
  feedback:core.feedback,
  controls:core.controls,
  workspace:core.workspace,
+ editing:core.editing,
  FMT_RE:core.FMT_RE,
  IS_MAC:core.IS_MAC,
  MOD_KEY:core.MOD_KEY,

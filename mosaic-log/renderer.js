@@ -18,6 +18,10 @@ const ARCA_DECLARED_TYPOGRAPHY_LOCKS = Object.freeze([
 
 const ARCA_SELECTOR_TYPOGRAPHY_LOCKS = Object.freeze([
   Object.freeze({
+    selector:'[data-mosaic-dialogue-secondary="true"]',
+    properties:Object.freeze(['font-weight'])
+  }),
+  Object.freeze({
     selector:'[data-mosaic-quote-heading]',
     properties:Object.freeze(['font-weight', 'line-height', 'color', '-webkit-text-fill-color'])
   }),
@@ -74,7 +78,18 @@ function lockOutputTypographyForArca(html){
       lockArcaStyleProperty(element.style, property, element.style.getPropertyValue(property));
     });
   };
-  const lockDialogueTree = (element, inheritedColor = '', inheritedSize = '') => {
+  // 부모의 잠금은 자식에게 직접 지정된 CSS를 막지 못한다.
+  // 본문의 명시한 줄간격을 보존하고, 그 아래 요소의 상속도 각각 보호한다.
+  const lockBodyLineHeightTree = (element, inheritsLineHeight = false) => {
+    if(!element.style || element.hasAttribute('data-mosaic-comment-index')) return;
+    const declared = element.style.getPropertyValue('line-height').trim();
+    const hasLineHeight = !!declared || inheritsLineHeight;
+    if(hasLineHeight) lockArcaStyleProperty(element.style, 'line-height', declared || 'inherit');
+    Array.from(element.children).forEach(child => {
+      if(!['BR','IMG','HR'].includes(child.tagName)) lockBodyLineHeightTree(child, hasLineHeight);
+    });
+  };
+  const lockTextColorAndSizeTree = (element, inheritedColor = '', inheritedSize = '') => {
     if(!element || !element.style) return;
     const declaredColor = element.style.getPropertyValue('color').trim();
     const declaredFill = element.style.getPropertyValue('-webkit-text-fill-color').trim();
@@ -89,7 +104,7 @@ function lockOutputTypographyForArca(html){
     }
     if(effectiveSize) lockArcaStyleProperty(element.style, 'font-size', effectiveSize);
     Array.from(element.children).forEach(child => {
-      if(child.tagName !== 'BR') lockDialogueTree(child, effectiveColor, effectiveSize);
+      if(child.tagName !== 'BR') lockTextColorAndSizeTree(child, effectiveColor, effectiveSize);
     });
   };
   const foldTitleProperties = ['color', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'font-family'];
@@ -111,19 +126,24 @@ function lockOutputTypographyForArca(html){
       if(child.tagName !== 'BR') lockFoldTitleTree(child, effective);
     });
   };
-  const nearestConcreteSize = element => {
+  const nearestConcreteTypography = element => {
+    let color = '', size = '';
     let current = element;
-    while(current && current !== template.content){
+    while(current && current !== template.content && (!color || !size)){
       if(current.style){
-        const size = current.style.getPropertyValue('font-size').trim();
-        if(isConcreteSize(size)) return size;
+        const declaredColor = current.style.getPropertyValue('color').trim();
+        const declaredFill = current.style.getPropertyValue('-webkit-text-fill-color').trim();
+        const declaredSize = current.style.getPropertyValue('font-size').trim();
+        if(!color) color = isConcreteColor(declaredColor) ? declaredColor
+          : (isConcreteColor(declaredFill) ? declaredFill : '');
+        if(!size && isConcreteSize(declaredSize)) size = declaredSize;
       }
       current = current.parentElement;
     }
-    return '';
+    return {color,size};
   };
   const lockInlineFormatTree = root => {
-    const inheritedSize = nearestConcreteSize(root.parentElement);
+    const inheritedSize = nearestConcreteTypography(root.parentElement).size;
     if(!inheritedSize) return;
     const visit = (element, parentSize) => {
       if(!element || !element.style) return;
@@ -165,8 +185,17 @@ function lockOutputTypographyForArca(html){
     element.querySelectorAll('[data-mosaic-dialogue="true"], [data-mosaic-speaker-label="true"]').forEach(dialogue => {
       lockArcaStyleProperty(dialogue.style, '-webkit-text-size-adjust', '100%');
       lockArcaStyleProperty(dialogue.style, 'text-size-adjust', '100%');
-      lockDialogueTree(dialogue);
+      lockTextColorAndSizeTree(dialogue);
     });
+    // 부모의 !important는 자식에게 직접 지정된 게시글 CSS보다 우선하지 않는다.
+    // 병행 묶음에도 실제 상속값을 잠그되, 번역 보조색·크기와 내부 강조는 보존한다.
+    element.querySelectorAll('[data-mosaic-parallel-stack="true"]').forEach(pair => {
+      const inherited = nearestConcreteTypography(pair.parentElement);
+      lockTextColorAndSizeTree(pair, inherited.color, inherited.size);
+    });
+    const bodyCards = [...element.querySelectorAll('[data-mosaic-card-index]')];
+    if(element.hasAttribute('data-mosaic-card-index')) bodyCards.unshift(element);
+    bodyCards.forEach(card => lockBodyLineHeightTree(card));
   });
   return template.innerHTML;
 }
@@ -182,18 +211,14 @@ function fontStack(key){
 
 // 배치 기준은 적용 스위치와 분리한다. 대사를 꺼도 나레이션은 같은 자동 배치를 쓴다.
 function parallelTranslationPlacement(settings){
-  const selected = settings.parallelTranslationLayout || 'auto';
-  // 불러온 이전 자료나 내부 호출에서 두 값이 어긋나도 `미적용`을 우선한다.
-  if(selected === 'off') return 'plain';
-  if(selected === 'inline' || selected === 'stack') return selected;
-  return ['softlight', 'highlight'].includes(settings.dlgStyle) ? 'inline' : 'stack';
+  return MosaicParser.parallelTranslationPlacement(settings);
 }
 
 function resolvedParallelTranslationMode(settings){
-  return settings.parallelTranslationSoft ? parallelTranslationPlacement(settings) : 'plain';
+  return MosaicParser.bracketParallelEnabled(settings) ? parallelTranslationPlacement(settings) : 'plain';
 }
 
-// 카드·대사 표현 방식·문단 종류와 무관하게 번역 크기를 같은 기준으로 계산한다.
+// 괄호 번역과 문단 대사의 보조 크기를 같은 기준으로 계산한다.
 // 큰따옴표 대사는 대사 크기, 작은따옴표 속마음은 본문 크기의 90%를 사용한다.
 function parallelTranslationSize(settings, thoughtParallel){
   const fallback = thoughtParallel ? 13.5 : 14;
@@ -204,7 +229,7 @@ function parallelTranslationSize(settings, thoughtParallel){
 // 병행 번역 HTML은 순수 대사와 서술 혼합 문단이 모두 이 함수만 사용한다.
 // 속마음은 자동 배치의 기존 이어쓰기를 유지하되, 명시적 아래쓰기는 함께 따른다.
 function parallelTranslationHTML(segment, settings, color, requestedMode, inset = 0){
-  if(segment.excluded) return segment.betweenOriginalAndGroup+MosaicParser.processInline(segment.translationGroup,settings.emphasisColor,{literalSingleQuotes:true});
+  if(segment.excluded) return segment.betweenOriginalAndGroup+MosaicParser.processBodyInline(segment.translationGroup,settings.emphasisColor,{literalSingleQuotes:true,softBreakSpacing:settings.softBreakSpacing});
   const narrationParallel = segment.kind === 'narration';
   const thoughtParallel = !narrationParallel && segment.original.startsWith("'");
   // 속마음 자동 배치는 유지하고, 나레이션은 적용 스위치와 무관하게 대사 배치를 따른다.
@@ -216,7 +241,7 @@ function parallelTranslationHTML(segment, settings, color, requestedMode, inset 
   // 글자로 보존해야 바깥 병행 번역의 보조색·축소 크기를 그대로 유지한다.
   const display = MosaicParser.parallelDisplayParts(segment,settings);
   const group = display.hide ? display.secondary.slice(1,-1).trim() : display.secondary;
-  const content = MosaicParser.processInline(group, settings.emphasisColor, { literalSingleQuotes:true });
+  const content = MosaicParser.processBodyInline(group, settings.emphasisColor, { literalSingleQuotes:true,softBreakSpacing:settings.softBreakSpacing });
   const thoughtColor = /^#[0-9A-Fa-f]{6}$/.test(settings.emphasisColor || '') ? settings.emphasisColor : '#747474';
   const textColor = parallelTranslationTextColor(settings, narrationParallel ? settings.narrColor : thoughtParallel ? thoughtColor : color);
   const thoughtAttribute = thoughtParallel ? ' data-mosaic-thought="true"' : '';
@@ -253,13 +278,14 @@ function inlineDialogueHTML(content, settings, color){
 // 서술 혼합 문단에서는 번역 부분을 임시 토큰으로 보호한 뒤 원문의 서식을 적용한다.
 // 완성된 강조 HTML에 나중에 번역 span을 복원해 속성 따옴표가 대사로 오인되는 것을 방지한다.
 function prepareMixedParallelTranslations(line, settings, color, options = {}){
-  if(!settings.parallelTranslationSoft && !(options.narration && MosaicParser.parallelKindEnabled('narration',settings))) return { line:String(line), tokens:[] };
+  if(!MosaicParser.bracketParallelEnabled(settings)) return { line:String(line), tokens:[] };
   const mode = resolvedParallelTranslationMode(settings);
   const source = String(line);
   const segments = MosaicParser.parallelSegments(source,settings).filter(segment =>
-    MosaicParser.parallelKindEnabled(segment.kind,settings) && (segment.kind !== 'narration' || options.narration)
+    MosaicParser.bracketParallelEnabled(settings) && (segment.kind !== 'narration' || options.narration)
     && (!options.thoughtsOnly || segment.original.startsWith("'"))
-  ).map(segment=>options.narration ? MosaicParser.resolveParallelSegment(segment,settings) : segment);
+  ).map(segment=>options.narration ? MosaicParser.resolveParallelSegment(segment,settings) : segment)
+    .filter(segment=>!segment.innerTranslation || !segment.excluded);
   if(!segments.length) return { line:source, tokens:[] };
   const tokens = [];
   let primaryMarker='\uE102';
@@ -479,7 +505,9 @@ function narrDialogueGapPx(settings){
 }
 
 // 카드 좌우 여백은 선택 항목을 늘리지 않고 모바일부터 데스크톱까지 한 기본값으로 쓴다.
-const CARD_INLINE_PADDING = 'clamp(16px,4vw,22px)';
+const CARD_INLINE_PADDING = 'clamp(20px,calc(4.5vw + 2px),26px)';
+const CARD_BODY_PADDING_OFFSET = -5;
+const FOOTER_BODY_GAP_OFFSET = 8;
 
 function advancedOpaqueOpacity(value){
   return Math.min(1, MosaicState.advancedPercent(value) / 50);
@@ -517,19 +545,26 @@ function cardInlinePaddingCss(settings){
 
 function cardBodyTopSpacePx(settings){
   const number = Number(settings.cardBodyTopSpace);
-  return Number.isFinite(number) ? Math.max(0, Math.min(40, number)) : 0;
+  return Number.isFinite(number) ? Math.max(-44, Math.min(40, number)) : 0;
 }
 
-function cardBodyTopPaddingCss(minPx, fluidVw, maxPx, settings){
-  const extra = cardBodyTopSpacePx(settings);
+// 본문 바깥과 꼬리말 앞 간격은 공통 세로 기준에 배율을 적용하며 문단 여백을 중복하지 않는다.
+function cardBodyVerticalPaddingCss(extra = 0, scale = 1){
+  const minPx = Math.max(0, Math.round(42 * scale) + extra);
+  const maxPx = Math.max(0, Math.round(48 * scale) + extra);
+  const fluidVw = Math.round(7.5 * scale * 1000) / 1000;
   return extra
-    ? `clamp(${minPx + extra}px,calc(${fluidVw}vw + ${extra}px),${maxPx + extra}px)`
+    ? `clamp(${minPx}px,calc(${fluidVw}vw ${extra < 0 ? '-' : '+'} ${Math.abs(extra)}px),${maxPx}px)`
     : `clamp(${minPx}px,${fluidVw}vw,${maxPx}px)`;
+}
+
+function cardBodyTopPaddingCss(settings){
+  return cardBodyVerticalPaddingCss(cardBodyTopSpacePx(settings) + CARD_BODY_PADDING_OFFSET);
 }
 
 function cardBodyBottomSpacePx(settings){
   const number = Number(settings.cardBodyBottomSpace);
-  return Number.isFinite(number) ? Math.max(-28, Math.min(40, number)) : 0;
+  return Number.isFinite(number) ? Math.max(-44, Math.min(40, number)) : 0;
 }
 
 function headingSpacePx(value){
@@ -542,13 +577,10 @@ function profileItemGapDeltaPx(settings){
   return Number.isFinite(number) ? Math.max(-10, Math.min(40, number)) : 0;
 }
 
-function cardBodyBottomPaddingCss(settings, hasFooter){
-  const extra = hasFooter ? 0 : cardBodyBottomSpacePx(settings);
-  const minPadding = Math.max(0, 24 + extra);
-  const maxPadding = Math.max(0, 30 + extra);
-  return extra
-    ? `clamp(${minPadding}px,calc(5vw ${extra < 0 ? '-' : '+'} ${Math.abs(extra)}px),${maxPadding}px)`
-    : 'clamp(24px,5vw,30px)';
+function cardBodyBottomPaddingCss(settings, hasFooter = false){
+  // 꼬리말 아래의 기본 여백만 절반으로 줄이고 사용자 추가값은 같은 px 단위로 유지한다.
+  const scale = hasFooter ? 0.5 : 1;
+  return cardBodyVerticalPaddingCss(cardBodyBottomSpacePx(settings) + CARD_BODY_PADDING_OFFSET * scale, scale);
 }
 
 function cardGapPx(settings){
@@ -576,8 +608,10 @@ function coverVerticalSpacePx(settings){
   return Number.isFinite(number) ? Math.max(0, Math.min(60, number)) : 0;
 }
 
+const COVER_DIVIDER_OMIT_PADDING = 8;
+
 function titleBottomPaddingPx(titleMinimal, imageBackground, spacingMultiplier, extraVerticalSpace){
-  const base = titleMinimal && !imageBackground ? 12 : 20;
+  const base = 20 - (titleMinimal && !imageBackground ? COVER_DIVIDER_OMIT_PADDING : 0);
   return Math.round(base * spacingMultiplier) + extraVerticalSpace;
 }
 
@@ -596,11 +630,17 @@ function coverDividerLengthPercent(settings){
   return Number.isFinite(number) ? Math.max(20, Math.min(100, number)) : 100;
 }
 
-function coverDividerTopCss(settings, color){
+// 경계선은 바로 위 영역의 표현 설정을 따른다. 표제·프로필의 설정을 섞지 않는다.
+function coverSectionDividerEnabled(settings, kind){
+  return kind === 'profile' ? !MosaicState.savedProfileDividerMinimal(settings)
+    : !MosaicState.settingFlagOn(settings.titleMinimal);
+}
+
+function coverDividerCss(settings, color, edge = 'top'){
   const length = coverDividerLengthPercent(settings);
   return length === 100
-    ? `border-top:1px solid ${color};`
-    : `background-image:linear-gradient(to right, ${color}, ${color}); background-repeat:no-repeat; background-position:center top; background-size:${length}% 1px;`;
+    ? `border-${edge}:1px solid ${color};`
+    : `background-image:linear-gradient(to right, ${color}, ${color}); background-repeat:no-repeat; background-position:center ${edge}; background-size:${length}% 1px;`;
 }
 
 function appendCoverDividerLine(boundary, edge, settings, color){
@@ -780,8 +820,24 @@ function parseOutputBodyImage(line){
   return parseBodyImageLine(MosaicParser.normalizeQuotes(String(line)));
 }
 
+// 인용·메모가 연속되면 경계 여백을 앞 상자 아래에만 두어 네 조합을 같은 간격으로 맞춘다.
+function quoteMemoSpacing(settings, opts){
+  const sm = spacingMult(settings);
+  const gap = Math.round(paragraphGapPx(settings) * sm);
+  const bottom = gap + Math.round(8 * sm);
+  return {
+    top:opts.prevIsQuoteOrMemo ? 0 : opts.extraTop ? Math.round(36*sm)
+      : opts.isFirst ? 0 : opts.prevIsNarration ? gap + Math.round(6*sm) : gap,
+    bottom:opts.isLast ? 0 : opts.nextIsQuoteOrMemo ? Math.round(bottom / 2)
+      : opts.extraBottom ? Math.round(36*sm) : bottom
+  };
+}
+
 function buildParagraph(rawLine, settings, opts){
-  if(!MosaicParser.parseBodyCommentLine(rawLine) && globalThis.LogSpeakerColors && MosaicParser.autoSpeakerRanges(rawLine).length){
+  const ranges = globalThis.LogSpeakerColors && !MosaicParser.parseBodyCommentLine(rawLine)
+    ? MosaicParser.autoSpeakerRanges(rawLine) : [];
+  if(ranges.length){
+    if(opts.paragraphDialogueSecondary) return buildParagraphOriginal(autoSpeakerSpeech(rawLine,ranges),settings,opts);
     return LogSpeakerColors.format(MosaicParser.normalizeAngleSpeakers(rawLine),
       masked => buildParagraphOriginal(masked, settings, opts),
       speech => MosaicParser.processBodyInline(speech, settings.emphasisColor, {softBreakSpacing:settings.softBreakSpacing}));
@@ -794,18 +850,15 @@ function buildParagraphOriginal(rawLine, settings, opts){
   const comment = MosaicParser.parseBodyCommentLine(rawLine);
   if(comment){
     if(!comment.content.trim()) return '';
-    const pal = tonePalette(settings), sm = spacingMult(settings);
-    const gap = Math.round(paragraphGapPx(settings) * sm);
-    // 인용과 같은 간격을 쓴다. 앞 문단 종류·카드 끝·구분선 인접 보정도 동일하게 맞춘다.
-    const top = opts.extraTop ? Math.round(36*sm) : opts.isFirst ? 0 : (opts.prevIsNarration ? gap + Math.round(6*sm) : gap);
-    const bottom = opts.isLast ? 0 : opts.extraBottom ? Math.round(36*sm) : gap + Math.round(8*sm);
+    const pal = tonePalette(settings);
+    const {top, bottom} = quoteMemoSpacing(settings, opts);
     // 메모만 일반 내부선보다 진하게 구분한다. 카드 외곽선·인용·사진 경계색은 그대로 둔다.
     const borderColor = mixHex(pal.divider, pal.caption, 0.4);
     const centered = settings.memoCenter === true || settings.cardBodyCenter === true || /^\s*\[C\]/i.test(rawLine);
     const size = Math.max(10, (parseFloat(settings.narrSize) || 14) - 1);
     const content = MosaicParser.processBodyInline(comment.content.trim(), settings.emphasisColor,
       {softBreakSpacing:settings.softBreakSpacing,literalText:true});
-    return `    <p data-mosaic-inline-comment="true" style="box-sizing:border-box; margin:${top}px 0 ${bottom}px; padding:12px 16px; border:1.5px solid ${borderColor}; border-radius:8px; background-color:transparent; color:${pal.caption}; font-size:${size}px; font-weight:400; font-style:normal; line-height:${settings.narrLine}; text-align:${centered ? 'center' : 'left'}; text-indent:0; overflow-wrap:anywhere; word-break:break-word; font-family:${fontStack(settings.narrFont)};">${content}</p>\n`;
+    return `    <p data-mosaic-inline-comment="true" style="box-sizing:border-box; margin:${top}px 0 ${bottom}px; padding:10px 16px; border:1px solid ${borderColor}; border-radius:8px; background-color:transparent; color:${pal.caption}; font-size:${size}px; font-weight:400; font-style:normal; line-height:${settings.narrLine}; text-align:${centered ? 'center' : 'left'}; text-indent:0; overflow-wrap:anywhere; word-break:break-word; font-family:${fontStack(settings.narrFont)};">${content}</p>\n`;
   }
   let line = MosaicParser.normalizeStandaloneHr(MosaicParser.normalizeQuotes(MosaicParser.normalizeAngleSpeakers(rawLine).trim()));
   if(!line) return '';
@@ -935,12 +988,8 @@ function buildParagraphOriginal(rawLine, settings, opts){
     let qInner = quoteMatch[1].trim();
     if(/^\[C\]\s*/i.test(qInner)){ forceCenter = true; qInner = qInner.replace(/^\[C\]\s*/i, ''); }
     const qSize = Math.max(9, (parseFloat(settings.narrSize) || 13.5) - 0.5);
-    // 인용은 앞뒤로 넉넉히 띄워 본문과 확실히 분리 (구분선 인접 시엔 HR 여백 우선)
-    const quoteNarrationGap = baseParagraphGap + Math.round(6 * sm);
-    // 카드의 마지막 인용문은 카드 자체의 아래 패딩만 남겨 여백이 중복되지 않게 한다.
-    // 뒤에 다른 내용이 있으면 기존 문단 간격을 유지한다.
-    const qMb = opts.isLast ? 0 : (opts.extraBottom ? Math.round(36*sm) : baseParagraphGap + Math.round(8 * sm));
-    const qMt = opts.extraTop ? Math.round(36*sm) : (opts.isFirst ? 0 : (opts.prevIsNarration ? quoteNarrationGap : baseParagraphGap));
+    // 일반 본문·구분선·카드 끝의 기존 여백은 유지하고, 연속 인용·메모 사이만 좁힌다.
+    const {top:qMt, bottom:qMb} = quoteMemoSpacing(settings, opts);
     const quoteAlign = (forceCenter || settings.quoteCenter) ? 'center' : 'left';
     const sourceColor = safeHexColor(settings.narrColor, pal.caption);
     const softQuoteText = softBodyTextColor(settings, sourceColor);
@@ -951,7 +1000,7 @@ function buildParagraphOriginal(rawLine, settings, opts){
       ? mixHex(pal.cardBg, darkBackground ? '#ffffff' : '#000000', darkBackground ? 0.12 : 0.08)
       : pal.boxBg;
     const quoteText = strongerQuote ? mixHex(softQuoteText, sourceColor, 0.25) : softQuoteText;
-    return `    <div data-mosaic-quote="true" style="margin:${qMt}px 0 ${qMb}px 0; padding:13px 16px; background-color:${quoteBg}; border-radius:8px; text-align:${quoteAlign}; color:${quoteText}; font-size:${qSize}px; font-weight:400; line-height:${settings.narrLine}; letter-spacing:0.1px; font-family:${fontStack(settings.narrFont)};">${renderQuoteContent(qInner, settings)}</div>\n`;
+    return `    <div data-mosaic-quote="true" style="margin:${qMt}px 0 ${qMb}px 0; padding:11px 16px; background-color:${quoteBg}; border-radius:8px; text-align:${quoteAlign}; color:${quoteText}; font-size:${qSize}px; font-weight:400; line-height:${settings.narrLine}; letter-spacing:0.1px; font-family:${fontStack(settings.narrFont)};">${renderQuoteContent(qInner, settings)}</div>\n`;
   }
 
   let overrideColor = null;
@@ -962,7 +1011,7 @@ function buildParagraphOriginal(rawLine, settings, opts){
   }
 
   const sp = stripSpeaker(line, settings);
-  const speaker = sp.speaker;
+  const speaker = sp.speaker || opts.paragraphDialogue?.speaker || null;
   line = sp.line;
 
   // 줄 전체가 정확히 "..." 로 감싸져 있으면 대사.
@@ -970,11 +1019,14 @@ function buildParagraphOriginal(rawLine, settings, opts){
   // 큰따옴표 대사는 원문 병행의 자동 배치·이어쓰기·아래쓰기 설정을 따른다.
   // *...* 강조는 문장 안과 독립 문장 모두 같은 기울임·강조색으로 처리됨.
   const parallelTranslationMode = resolvedParallelTranslationMode(settings);
-  const detectedParallel = settings.parallelTranslationSoft ? MosaicParser.parallelDialogueParts(line) : null;
+  const detectedParallel = MosaicParser.bracketParallelEnabled(settings) ? MosaicParser.parallelDialogueParts(line) : null;
   // 속마음은 아래 혼합 문단 경로에서 한 번만 예외를 소비한다. 여기서 먼저
   // 소비하면 뒤의 실제 렌더가 해당 쌍의 병행 제외 상태를 찾지 못한다.
-  const parallelDialogue = detectedParallel?.original.startsWith('"')
+  const resolvedParallel = detectedParallel?.original.startsWith('"')
     ? MosaicParser.resolveParallelSegment({...detectedParallel,kind:'dialogue'},settings) : null;
+  // 내부 괄호 형식을 개별 제외하면 원래 닫는 따옴표와 괄호 위치도 보존한다.
+  const parallelDialogue = resolvedParallel?.innerTranslation && resolvedParallel.excluded
+    ? null : resolvedParallel;
   const isDialogueParallel = parallelDialogue && parallelDialogue.original.startsWith('"');
   const isDialogue = (line.startsWith('"') && MosaicParser.quotedTextRanges(line).some(quote=>quote.closed && quote.quote==='"' && quote.start===0 && quote.end===line.length)) || Boolean(isDialogueParallel);
 
@@ -982,6 +1034,18 @@ function buildParagraphOriginal(rawLine, settings, opts){
   const HR_GAP = Math.round(36 * sm);
   const mt = opts.extraTop ? HR_GAP : 0;
   const narrationAlign = settings.narrCenter ? 'text-align:center; ' : '';
+
+  if(settings.paragraphMixedSecondary && opts.paragraphDialogueSecondary){
+    const source = line.replace(/(?:>>|<<|\[([^\[\]\n]{1,24})\])\s*(?=["'])/g,
+      (mark,name)=>!name || findChar(settings,name) ? '' : mark);
+    const color = overrideColor || (speaker && typeof speaker === 'object'
+      ? safeHexColor(speaker.color,settings.charColor) : speaker === 'user' ? settings.userColor : settings.charColor);
+    const bottom = paragraphPairBottomGap(opts.extraBottom ? HR_GAP
+      : opts.narrDialogueBoundary ? narrationDialogueGap : baseParagraphGap,opts);
+    return paragraphDialogueSecondaryHTML(source,settings,{
+      color:settings.narrColor,dialogueColor:color,speaker,centered:opts.paragraphDialogue.centered,top:mt,bottom
+    });
+  }
 
   if(isDialogue){
     let color;
@@ -1019,6 +1083,13 @@ function buildParagraphOriginal(rawLine, settings, opts){
     }
     // 같은 화자의 연속 간격은 유지하고 char↔user로 넘어가는 자리만 조금 넓힌다.
     if(opts.charUserBoundary) mb += Math.round(8 * sm);
+    mb = paragraphPairBottomGap(mb,opts);
+
+    if(opts.paragraphDialogueSecondary){
+      return paragraphDialogueSecondaryHTML(dialogueSource,settings,{
+        color,speaker,centered:opts.paragraphDialogue.centered,top:mt,bottom:mb
+      });
+    }
 
     // 화자 이름표: 마커가 없는 대사는 {{char}}가 기본 화자이므로 이름표도 char로 표시.
     // 등록된 인물은 그 인물의 이름이 그대로 이름표에 나옴.
@@ -1092,12 +1163,12 @@ function buildParagraphOriginal(rawLine, settings, opts){
       return wrapDialogue(`    <p data-mosaic-dialogue="true" data-mosaic-dialogue-side="${userSide ? 'right' : 'left'}" style="box-sizing:border-box; width:fit-content; max-width:88%; margin:${mtEff}px ${centered || !userSide ? 'auto' : '0'} ${mb}px ${centered || userSide ? 'auto' : '0'}; padding:12px 16px; border:0; border-radius:${userSide ? '16px 16px 4px 16px' : '16px 16px 16px 4px'}; background-color:${bubbleBg}; text-align:${centered ? 'center' : 'left'}; color:${color}; -webkit-text-fill-color:${color}; font-size:${settings.dlgSize}px; font-weight:600; line-height:${settings.dlgLine}; letter-spacing:-0.2px; overflow-wrap:anywhere; font-family:${fontStack(settings.dlgFont)};">${dialogueBodyHtml}</p>\n`);
     }
 
-    // 인용선은 텍스트 높이만큼 긋고, 선과 대사 사이의 왼쪽 간격을 14px로 둔다.
+    // 인용선은 텍스트 높이만큼 긋고, 선과 대사 사이의 왼쪽 간격을 10px로 둔다.
     const quoteBackground = settings.dlgStyle === 'quote-bg' ? pal.boxBg : 'transparent';
-    const quotePadding = settings.dlgStyle === 'quote-bg' ? '13px 18px' : '0 18px 0 14px';
+    const quotePadding = settings.dlgStyle === 'quote-bg' ? '13px 18px' : '0 18px 0 10px';
     return `    <p data-mosaic-dialogue="true" data-mosaic-dialogue-side="${speaker === 'user' ? 'right' : 'left'}" style="margin:${mt}px 0 ${mb}px 0; ${dialogueAlign}padding:${quotePadding}; border-left:2px solid ${color}; background-color:${quoteBackground}; color:${color}; -webkit-text-fill-color:${color}; font-size:${settings.dlgSize}px; font-weight:600; line-height:${settings.dlgLine}; letter-spacing:-0.2px; font-family:${fontStack(settings.dlgFont)};">${embeddedLabel}${dialogueBodyHtml}</p>\n`;
   } else {
-    const mb = opts.extraBottom ? HR_GAP : (opts.narrDialogueBoundary ? narrationDialogueGap : baseParagraphGap);
+    const mb = paragraphPairBottomGap(opts.extraBottom ? HR_GAP : (opts.narrDialogueBoundary ? narrationDialogueGap : baseParagraphGap),opts);
     const baseColor = overrideColor
       || (speaker && typeof speaker === 'object' ? safeHexColor(speaker.color, settings.charColor)
           : (speaker === 'user' ? settings.userColor : settings.charColor));
@@ -1179,7 +1250,7 @@ function buildImageBlock(settings, connectedAbove = false){
 `;
 }
 
-function foldAutoNumberText(number, style){
+function foldAutoNumberText(number, style = MosaicState.DEFAULT_STYLE.foldAutoNumberStyle){
   if(style !== 'roman' || number < 1 || number > 3999) return String(number);
   const numerals = [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']];
   let remaining = number;
@@ -1254,7 +1325,7 @@ function isPureDialogueLine(line, settings){
     const pm = l.match(/^\[([^\[\]\n]{1,24})\]\s*/);
     if(pm && settings && findChar(settings, pm[1])) l = l.slice(pm[0].length).trim();
   }
-  const parallel = settings && settings.parallelTranslationSoft ? MosaicParser.parallelDialogueParts(l) : null;
+  const parallel = settings && MosaicParser.bracketParallelEnabled(settings) ? MosaicParser.parallelDialogueParts(l) : null;
   return (l.startsWith('"') && MosaicParser.quotedTextRanges(l).some(quote=>quote.closed && quote.quote==='"' && quote.start===0 && quote.end===l.length))
     || Boolean(parallel && parallel.original.startsWith('"'));
 }
@@ -1262,8 +1333,167 @@ function isPureDialogueLine(line, settings){
 // 분리형 대사 표현은 입력값을 바꾸지 않고 출력용 줄 배열에서만
 // 문장 속 대사를 독립 문단으로 분리한다.
 function usesSeparatedDialogueOutput(settings){
+  if(settings.paragraphMixedSecondary) return false;
   return ['badge', 'gradient', 'quote-bg', 'box'].includes(settings.dlgStyle)
     || MosaicState.isMessengerDialogueStyle(settings.dlgStyle);
+}
+
+function paragraphPairKind(line, settings){
+  const text = MosaicParser.normalizeQuotes(String(line).trim()).replace(/^\[C\]\s*/i,'');
+  if(paragraphDialogueInfo(text,settings)) return 'dialogue';
+  const thought = MosaicParser.quotedTextRanges(text).some(quote => quote.closed && quote.quote === "'" && quote.start === 0 && quote.end === text.length);
+  return thought ? 'dialogue' : 'narration';
+}
+
+// Classify visible scripts, excluding output syntax, speaker names and URLs.
+function autoSpeakerSpeech(line, ranges){
+  let body = String(line);
+  for(let i=ranges.length-1;i>=0;i--){
+    const range = ranges[i];
+    body = body.slice(0,range.start) + range.speech + body.slice(range.end);
+  }
+  return body;
+}
+
+function paragraphPairLanguage(line, settings){
+  const body = autoSpeakerSpeech(line,MosaicParser.autoSpeakerRanges(line));
+  let text = MosaicParser.normalizeQuotes(MosaicParser.normalizeAngleSpeakers(body).trim()).replace(/^\[C\]\s*/i,'')
+    .replace(/^\{(#?(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}))\}\s*/,'');
+  text = stripSpeaker(text,settings).line
+    .replace(/\[([^\[\]\n]{1,24})\]\s*(?=["'])/g,(mark,name)=>findChar(settings,name) ? '' : mark)
+    .replace(/(?:https?:\/\/|www\.)[^\s\uE200]+/gi,'');
+
+  // A localized character name must not change the surrounding sentence's language.
+  const names = [settings.charName,settings.userName,
+    ...(settings.extraChars || []).flatMap(char=>[char.sourceName,char.name]),
+    ...(settings.nameRules || []).filter(rule=>rule.enabled !== false).flatMap(rule=>[rule.from,rule.to])]
+    .filter(name=>typeof name === 'string' && name.trim()).map(name=>MosaicParser.normalizeQuotes(name));
+  const withoutNames = [...new Set(names)].sort((a,b)=>b.length-a.length)
+    .reduce((value,name)=>value.split(name).join(' '),text);
+  if(/\p{L}/u.test(withoutNames)) text = withoutNames;
+
+  // Use the sentence around an embedded quotation, rather than the quoted language.
+  const wholeQuote = MosaicParser.quotedTextRanges(text).find(quote=>quote.closed && quote.start===0 && quote.end===text.length);
+  if(wholeQuote) text = text.slice(1,-1);
+  let outsideQuotes = '', cursor = 0;
+  for(const quote of MosaicParser.quotedTextRanges(text)){
+    if(!quote.closed) continue;
+    outsideQuotes += text.slice(cursor,quote.start)+' ';
+    cursor = quote.end;
+  }
+  outsideQuotes += text.slice(cursor);
+  if(/\p{L}/u.test(outsideQuotes)) text = outsideQuotes;
+
+  // Korean prose commonly contains Latin names or terms; Hangul takes precedence.
+  if(/\p{Script=Hangul}/u.test(text)) return 'ko';
+  if(/\p{Script=Latin}/u.test(text) && !/\p{L}/u.test(text.replace(/\p{Script=Latin}/gu,''))) return 'en';
+  return null;
+}
+
+function paragraphPairBottomGap(value, opts){
+  const inner = opts.paragraphPairInnerGap ? Math.round(value*0.8*10)/10 : value;
+  if(!opts.paragraphPairGapAfter) return inner;
+  return Math.round((inner+16)*(opts.paragraphPairGapScale || 1)*10)/10;
+}
+
+function paragraphParallelEnabled(settings){
+  return MosaicState.parallelRecognitionKind(settings) === 'paragraph';
+}
+
+// Two independent source paragraphs share speaker context, never editable text.
+function paragraphDialogueInfo(line, settings){
+  let text = MosaicParser.normalizeQuotes(MosaicParser.normalizeAngleSpeakers(String(line)).trim());
+  const centered = /^\[C\]\s*/i.test(text);
+  text = text.replace(/^\[C\]\s*/i,'');
+  const autoSpeakers = MosaicParser.autoSpeakerRanges(text);
+  const mixed = !isPureDialogueLine(autoSpeakerSpeech(text,autoSpeakers),settings);
+  text = text.replace(/^\{(#?(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}))\}\s*/,'');
+  const leading = stripSpeaker(text,settings);
+  text = leading.line;
+  const quotes = MosaicParser.quotedTextRanges(text).filter(quote=>quote.closed && quote.quote==='"');
+  if(!quotes.length) return null;
+  let speaker = leading.speaker;
+  let conflict = false;
+  quotes.forEach(quote=>{
+    const mark = /(?:>>|<<|\[[^\[\]\n]{1,24}\])\s*$/.exec(text.slice(0,quote.start));
+    const explicit = mark ? stripSpeaker(mark[0],settings).speaker : null;
+    if(!explicit) return;
+    if(speaker && speaker !== explicit) conflict = true;
+    else speaker = explicit;
+  });
+  const names = new Set(autoSpeakers.map(range=>range.name));
+  const autoName = autoSpeakers[0]?.name;
+  const speakerKey = speaker?.sourceName || speaker?.name || speaker;
+  if(names.size > 1 || (autoName && speakerKey && speakerKey !== autoName)) conflict = true;
+  return {speaker,speakerKey:speakerKey || autoName,autoName,centered,mixed,conflict};
+}
+
+// Color only visible quoted text after inline formatting, keeping every tag balanced.
+function paragraphMixedSecondaryContent(source, settings, dialogueColor){
+  const html = MosaicParser.processBodyInline(source,settings.emphasisColor,{softBreakSpacing:settings.softBreakSpacing});
+  const colorStack = [];
+  let visible = '';
+  const chunks = html.split(/(<[^>]+>)/g).filter(Boolean).map(part=>{
+    if(part[0]==='<'){
+      if(/^<br\b/i.test(part)) visible += MosaicParser.SOFT_BREAK_TOKEN;
+      else if(/^<\//.test(part)) colorStack.pop();
+      else colorStack.push(colorStack.at(-1) || /(?:^|[;\s'"])color:\s*#/i.test(part));
+      return {html:part,tag:true};
+    }
+    const start = visible.length;
+    visible += part.replace(/&(amp|lt|gt);/g,(_,entity)=>({amp:'&',lt:'<',gt:'>'})[entity]);
+    return {html:part,start,units:part.match(/&(?:amp|lt|gt);|[\s\S]/g) || [],keepColor:colorStack.at(-1)};
+  });
+  const quotes = MosaicParser.quotedTextRanges(visible).filter(quote=>quote.closed && quote.quote==='"');
+  return chunks.map(chunk=>{
+    if(chunk.tag || chunk.keepColor) return chunk.html;
+    let content = '', cursor = 0;
+    for(const quote of quotes){
+      const start = Math.max(0,quote.start-chunk.start), end = Math.min(chunk.units.length,quote.end-chunk.start);
+      if(end<=start) continue;
+      content += chunk.units.slice(cursor,start).join('')
+        + `<span style="color:${dialogueColor}; -webkit-text-fill-color:${dialogueColor};">${chunk.units.slice(start,end).join('')}</span>`;
+      cursor = end;
+    }
+    return content + chunk.units.slice(cursor).join('');
+  }).join('');
+}
+
+function paragraphDialogueSecondaryHTML(source, settings, context){
+  const messenger = MosaicState.isMessengerDialogueStyle(settings.dlgStyle);
+  const userSide = context.speaker === 'user';
+  const centered = messenger ? settings.cardBodyCenter === true : context.centered;
+  const insets = {softlight:[8,8],highlight:[8,8],badge:[0,0],gradient:[14,14],
+    'quote-bg':[20,18],box:[12,18]};
+  const [left,right] = messenger ? [16,16] : (insets[settings.dlgStyle] || insets.box);
+  const marginRight = messenger && (centered || !userSide) ? 'auto' : '0';
+  const marginLeft = messenger && (centered || userSide) ? 'auto' : '0';
+  const align = centered ? 'center' : messenger && userSide ? 'right' : 'left';
+  const width = messenger ? 'width:fit-content; max-width:88%; ' : '';
+  const padding = centered ? `0 ${Math.max(left,right)}px` : `0 ${right}px 0 ${left}px`;
+  const content = context.dialogueColor ? paragraphMixedSecondaryContent(source,settings,context.dialogueColor)
+    : MosaicParser.processBodyInline(source,settings.emphasisColor,{softBreakSpacing:settings.softBreakSpacing});
+  return `    <p data-mosaic-dialogue="true" data-mosaic-dialogue-secondary="true" data-mosaic-dialogue-side="${userSide ? 'right' : 'left'}" style="box-sizing:border-box; ${width}margin:${context.top}px ${marginRight} ${context.bottom}px ${marginLeft}; padding:${padding}; text-align:${align}; color:${context.color}; -webkit-text-fill-color:${context.color}; font-size:${settings.dlgSize}px; font-weight:400; line-height:${settings.dlgLine}; letter-spacing:-0.2px; overflow-wrap:anywhere; font-family:${fontStack(settings.dlgFont)};">${content}</p>\n`;
+}
+
+// Group ownership is shared by output and source mapping. No input text is rewritten.
+function paragraphPairSettings(settings, group){
+  if(!group?.paragraphPairRole) return settings;
+  const secondary = group.paragraphPairRole !== (settings.parallelTranslationOrder || 'original');
+  const reduceSize = value => String(Math.max(9, Math.round((Number(value)-0.5)*10)/10));
+  return {...settings,parallelTranslationSoft:false,parallelTranslationOrder:'original',parallelTranslationBrackets:'show',
+    ...(secondary ? {paragraphDialogueSecondary:!!group.paragraphDialogue,narrSize:reduceSize(settings.narrSize),
+      dlgSize:group.paragraphDialogue ? String(parallelTranslationSize(settings,false)) : reduceSize(settings.dlgSize),
+      ...(group.paragraphDialogueMixed ? {paragraphMixedSecondary:true,hideDialogueQuotes:false} : {})} : {})};
+}
+
+// Change declared text colors only; preserve backgrounds, borders and typography.
+function paragraphPairColors(html, settings, role){
+  if(!role || role === (settings.parallelTranslationOrder || 'original')) return html;
+  return html.replace(/style="([^"]*)"/g, (attribute, style) => 'style="'+style.replace(
+    /(^|;)(\s*(?:color|-webkit-text-fill-color)\s*:\s*)(#[0-9a-f]{6}|#[0-9a-f]{3})(?=\s*(?:!important\s*)?(?:;|$))/gi,
+    (declaration, boundary, property, color) => boundary+property+parallelTranslationTextColor(settings,color)
+  )+'"');
 }
 
 function isStructuralBodyLine(line){
@@ -1359,8 +1589,10 @@ function splitDialogueLineForOutput(rawLine, settings){
   }
 
   const parts = [];
+  const formats = MosaicParser.inlineFormatRanges(line);
+  const slice = (start,end) => MosaicParser.sliceInlineSource(line,start,end,formats);
   let cursor = 0;
-  const pairs = settings.parallelTranslationSoft || MosaicParser.parallelKindEnabled('narration',settings)
+  const pairs = MosaicParser.bracketParallelEnabled(settings)
     ? MosaicParser.parallelSegments(line,settings).filter(segment=>segment.kind==='dialogue') : [];
   for(const quote of MosaicParser.quotedTextRanges(line)){
     if(!quote.closed || quote.quote!=='"' || quote.start<cursor) continue;
@@ -1368,24 +1600,30 @@ function splitDialogueLineForOutput(rawLine, settings){
     const inlinePerson = mark[2] ? findChar(settings, mark[2]) : null;
     const recognizedInlineSpeaker = Boolean(mark[1] || inlinePerson);
     const segmentStart = recognizedInlineSpeaker ? quote.start-mark[0].length : quote.start;
-    const narration = line.slice(cursor, segmentStart).trim();
+    const narration = slice(cursor,segmentStart).trim();
     if(narration) parts.push(centerPrefix + narration);
 
     const inlineSpeakerPrefix = mark[1]
       ? mark[1] + ' '
       : (inlinePerson ? `[${mark[2]}] ` : '');
     const pair=pairs.find(pair=>pair.start===quote.start);
-    const translation = pair ? line.slice(quote.end,pair.end) : '';
-    parts.push(`${colorPrefix}${inlineSpeakerPrefix || defaultSpeakerPrefix}${line.slice(quote.start,quote.end)}${settings.parallelTranslationSoft ? translation : ''}`.trim());
-    // 대사 병행을 꺼도 기존 괄호 번역의 경계는 보존한다. 이를 다음 서술에
-    // 붙이면 나레이션 병행이 그 괄호까지 소비해 표시·편집 좌표가 어긋난다.
-    if(translation && !settings.parallelTranslationSoft) parts.push(centerPrefix+translation.trim());
+    const originalEnd = pair?.innerTranslation ? pair.start+pair.originalContentEnd : quote.end-1;
+    let dialogue = slice(quote.start+1,originalEnd);
+    let translation = '';
+    if(pair?.innerTranslation){
+      const open = pair.start+pair.groupOffset;
+      dialogue += line.slice(originalEnd,open+1)+slice(open+1,pair.end-2)+line[pair.end-2];
+    }else if(pair){
+      const open = pair.end-pair.translationGroup.length;
+      translation = line.slice(quote.end,open+1)+slice(open+1,pair.end-1)+line[pair.end-1];
+    }
+    parts.push(`${colorPrefix}${inlineSpeakerPrefix || defaultSpeakerPrefix}"${dialogue}"${translation}`.trim());
     cursor = pair?.end ?? quote.end;
   }
 
-  const tail = line.slice(cursor).trim();
+  const tail = slice(cursor,line.length).trim();
   if(tail) parts.push(centerPrefix + tail);
-  return parts.length > 1 ? parts : [original];
+  return parts.length ? parts : [original];
 }
 
 function expandDialogueLinesForOutput(lines, settings){
@@ -1403,9 +1641,13 @@ function expandDialogueLinesForOutput(lines, settings){
 // 출력과 미리보기 편집·이동은 같은 문단 목록을 사용한다. 빈 출력 줄을 먼저
 // 제외하되, [BR]로 실제 합쳐진 원문 줄 번호는 남겨 숨긴 원문을 덮어쓰지 않는다.
 function bodyRenderGroups(lines, settings){
+  settings = MosaicParser.outputRuleSettings(settings);
   const visible = lines.map((line, raw) => ({raw, text:String(line).trim(), memo:MosaicParser.parseBodyCommentLine(line)}))
     .filter(entry => entry.text && entry.memo?.content.trim() !== '');
   const groups = [];
+  const paragraphOn = paragraphParallelEnabled(settings);
+  let originalLanguage = null;
+  let pendingParagraph = null;
   for(let i = 0; i < visible.length; i++){
     let line = visible[i].text;
     const rawLines = [visible[i].raw];
@@ -1418,24 +1660,77 @@ function bodyRenderGroups(lines, settings){
       i++;
       rawLines.push(visible[i].raw);
     }
-    groups.push({raw:rawLines[0], rawEnd:rawLines[rawLines.length - 1], rawLines,
-      renderLines:expandDialogueLinesForOutput([line], settings)});
+    const group = {raw:rawLines[0], rawEnd:rawLines[rawLines.length - 1], rawLines, line};
+    groups.push(group);
+    const kind = paragraphPairKind(line,settings);
+    const bodyParagraph = paragraphOn && !isStructuralBodyLine(line);
+    if(pendingParagraph && paragraphPairKind(pendingParagraph.line,settings) !== kind) pendingParagraph = null;
+    const language = bodyParagraph ? paragraphPairLanguage(line,settings) : null;
+    if(language && !originalLanguage) originalLanguage = language;
+    if(!bodyParagraph || !language){ pendingParagraph = null; continue; }
+    if(language === originalLanguage){ pendingParagraph = group; continue; }
+    if(pendingParagraph){
+      const firstDialogue = kind === 'dialogue' ? paragraphDialogueInfo(pendingParagraph.line,settings) : null;
+      const secondDialogue = kind === 'dialogue' ? paragraphDialogueInfo(group.line,settings) : null;
+      // A quotation and a thought, or two explicitly different speakers, start new pairs.
+      if(firstDialogue?.conflict || secondDialogue?.conflict || Boolean(firstDialogue) !== Boolean(secondDialogue)
+        || (firstDialogue?.speakerKey && secondDialogue?.speakerKey && firstDialogue.speakerKey !== secondDialogue.speakerKey)){
+        pendingParagraph = null;
+        continue;
+      }
+      pendingParagraph.paragraphPairId = group.paragraphPairId = pendingParagraph.raw;
+      // Roles follow input order; detected language only determines eligibility.
+      pendingParagraph.paragraphPairRole = 'original';
+      group.paragraphPairRole = 'translation';
+      if(firstDialogue && secondDialogue){
+        const primary = settings.parallelTranslationOrder === 'translation' ? secondDialogue : firstDialogue;
+        const autoName = firstDialogue.autoName || secondDialogue.autoName;
+        const autoSpeaker = autoName && globalThis.LogSpeakerColors
+          ? {name:autoName,color:LogSpeakerColors.colors(autoName).ink} : null;
+        const context = {speaker:firstDialogue.speaker || secondDialogue.speaker || autoSpeaker,
+          centered:settings.cardBodyCenter === true || settings.dialogueCenter === true || primary.centered};
+        pendingParagraph.paragraphDialogue = group.paragraphDialogue = context;
+        if(firstDialogue.mixed) pendingParagraph.paragraphDialogueMixed = true;
+        if(secondDialogue.mixed) group.paragraphDialogueMixed = true;
+      }
+      pendingParagraph = null;
+    }
   }
+  for(let index = 0; index+1 < groups.length; index++){
+    const first = groups[index], second = groups[index+1];
+    if(first.paragraphPairId === undefined || first.paragraphPairId !== second.paragraphPairId) continue;
+    if(first.paragraphPairRole !== (settings.parallelTranslationOrder || 'original')){
+      groups[index] = second; groups[index+1] = first;
+    }
+    index++;
+  }
+  groups.forEach(group => {
+    group.renderLines = expandDialogueLinesForOutput([group.line], paragraphPairSettings(settings,group));
+    delete group.line;
+  });
   return groups;
 }
 
 // 한 카드 분량의 줄들을 문단 HTML로 조립 (일부 접기 포함)
-function assembleBody(lines, settings){
+function assembleBody(lines, settings, trimEdges = false){
+  settings = MosaicParser.outputRuleSettings(settings);
+  const groups = bodyRenderGroups(lines, settings);
   const paragraphCache = paragraphCacheFor(settings);
-  const renderLines = bodyRenderGroups(lines, settings).flatMap(group => group.renderLines);
+  const renderEntries = groups.flatMap(group => group.renderLines.map(line => ({line,group})));
+  const renderLines = renderEntries.map(entry => entry.line);
+  const quoteOrMemoLines = renderLines.map(raw => {
+    const text = String(raw).trim().replace(/^\[C\]\s*/i, '');
+    return (text[0] === ':' && !!MosaicParser.parseBodyCommentLine(raw))
+      || (text[0] === '>' && /^>(?!>)\s?.+/.test(text));
+  });
   // GAP은 자체 높이와 일반 문단 여백만 사용하고, 보이는 구분 요소만 HR 전용 여백을 더한다.
   const isSep = (l) => { const u = l.toUpperCase(); return u === '[HR]' || u === '[HR2]' || u === '[HR3]'; };
-  let bodyHTML = '';
+  const bodyChunks = [];
   let manualBuf = null, manualTitle = '', manualForceCenter = false;   // [접기 제목] ... [/접기]
 
   const push = (html) => {
     if(manualBuf !== null) manualBuf += html;
-    else bodyHTML += html;
+    else if(html) bodyChunks.push(html);
   };
   const closeManual = () => {
     if(manualBuf === null) return;
@@ -1457,11 +1752,11 @@ function assembleBody(lines, settings){
   };
   const isDialogueLine = raw => raw !== undefined
     && isPureDialogueLine(String(raw).trim().replace(/^\[C\]\s*/i, ''), settings);
-  const dialogueRole = raw => {
+  const dialogueRole = (raw,group) => {
     if(!isDialogueLine(raw)) return null;
     const text = MosaicParser.normalizeQuotes(String(raw).trim()).replace(/^\[C\]\s*/i, '')
       .replace(/^\{(#?(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}))\}\s*/, '');
-    const speaker = stripSpeaker(text, settings).speaker;
+    const speaker = stripSpeaker(text, settings).speaker || group?.paragraphDialogue?.speaker || null;
     // 표시 이름·색상이 같아도 원래 역할을 사용한다. 추가 인물은 char로 묶지 않는다.
     return speaker === null ? 'char' : typeof speaker === 'string' ? speaker : null;
   };
@@ -1493,7 +1788,7 @@ function assembleBody(lines, settings){
     const tightBottom = !isHR && !nextIsHR && isPureDialogueLine(line, settings)
       && renderLines[i + 1] !== undefined && isPureDialogueLine(renderLines[i + 1], settings);
     const nextLine = renderLines[i + 1];
-    const currentRole = dialogueRole(line), nextRole = dialogueRole(nextLine);
+    const currentRole = dialogueRole(line,renderEntries[i].group), nextRole = dialogueRole(nextLine,renderEntries[i + 1]?.group);
     const charUserBoundary = (currentRole === 'char' && nextRole === 'user')
       || (currentRole === 'user' && nextRole === 'char');
     const narrDialogueBoundary = (isNarrationLine(line) && isDialogueLine(nextLine))
@@ -1501,22 +1796,64 @@ function assembleBody(lines, settings){
     // 원문의 첫 줄이 아니라 실제로 출력되는 첫 요소를 기준으로 한다. 카드 앞에 빈 줄이나
     // 무시되는 닫기 마커가 있어도 첫 소제목의 위 여백이 다시 커지지 않게 한다.
     // 접기 블록 안은 자체 패딩을 가지므로 첫 요소 보정을 적용하지 않는다.
-    const isFirst = bodyHTML === '' && manualBuf === null;
+    const isFirst = bodyChunks.length === 0 && manualBuf === null;
     const isLast = i === renderLines.length - 1;
-    push(cachedParagraph(paragraphCache, line, settings, { extraBottom: nextIsHR, extraTop: prevIsHR, tightBottom, charUserBoundary, narrDialogueBoundary, isFirst, isLast, prevIsStatus, nextIsStatus,
+    const group = renderEntries[i].group;
+    const paragraphSettings = paragraphPairSettings(settings,group);
+    const firstPairRole = settings.parallelTranslationOrder || 'original';
+    const nextGroup = renderEntries[i + 1]?.group;
+    const paragraphPairInnerGap = group.paragraphPairId !== undefined && nextGroup !== group
+      && nextGroup?.paragraphPairId === group.paragraphPairId;
+    const paragraphPairGapAfter = !!group.paragraphPairRole && group.paragraphPairRole !== firstPairRole
+      && nextGroup !== group && !!nextGroup && !isStructuralBodyLine(renderLines[i + 1]);
+    let paragraphPairGapScale=1;
+    if(paragraphPairGapAfter){
+      // 보조문장의 축소 크기 대신 쌍의 대사·나레이션 설정 크기를 기준으로 한다.
+      const dialogue=!!group.paragraphDialogue || paragraphPairKind(line,settings)==='dialogue';
+      const size=Number(settings[dialogue ? 'dlgSize' : 'narrSize']);
+      if(Number.isFinite(size) && size>0) paragraphPairGapScale=size/13.5;
+    }
+    const html = cachedParagraph(paragraphCache, line, paragraphSettings, { paragraphPairRole:group.paragraphPairRole || '', paragraphPairGapAfter, paragraphPairInnerGap, paragraphPairGapScale,
+      paragraphDialogue:group.paragraphDialogue || null,
+      paragraphDialogueSecondary:!!group.paragraphDialogue && group.paragraphPairRole !== firstPairRole,
+      extraBottom: nextIsHR, extraTop: prevIsHR, tightBottom, charUserBoundary, narrDialogueBoundary, isFirst, isLast, prevIsStatus, nextIsStatus,
       prevIsHeading:isHeadingLine(renderLines[i - 1]), nextIsHeading:isHeadingLine(renderLines[i + 1]),
       prevIsNarration:isNarrationLine(renderLines[i - 1]),
-      }));
+      prevIsQuoteOrMemo:quoteOrMemoLines[i] && !!quoteOrMemoLines[i - 1],
+      nextIsQuoteOrMemo:quoteOrMemoLines[i] && !!quoteOrMemoLines[i + 1],
+      });
+    push(paragraphPairColors(html,settings,group.paragraphPairRole));
   });
 
   // 닫는 마커 없이 끝났으면 카드 끝에서 닫는다.
   closeManual();
-  return bodyHTML;
+  if(trimEdges && bodyChunks.length){
+    if(bodyChunks.length === 1) return trimCardBodyEdgeMargins(bodyChunks[0]);
+    bodyChunks[0] = trimCardBodyEdgeMargins(bodyChunks[0], ['top']);
+    const last = bodyChunks.length - 1;
+    bodyChunks[last] = trimCardBodyEdgeMargins(bodyChunks[last], ['bottom']);
+  }
+  return bodyChunks.join('');
+}
+
+// 카드 바깥 여백은 래퍼가 맡는다. 내부 문단 간격과 접기 안쪽 여백은 유지한다.
+function trimCardBodyEdgeMargins(html, edges = ['top', 'bottom']){
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  edges.forEach(edge => {
+    let element = edge === 'top' ? template.content.firstElementChild : template.content.lastElementChild;
+    while(element){
+      element.style.setProperty(`margin-${edge}`, '0');
+      if(element.style.display !== 'flow-root') break;
+      element = edge === 'top' ? element.firstElementChild : element.lastElementChild;
+    }
+  });
+  return template.innerHTML;
 }
 
 // 로그 표제 밴드: 번호/제목/부제 — 대표 이미지 바로 아래, 첫 카드 위에 붙는 표지 영역.
 // 카드 밖에 있어서 첫 카드를 접어도 이미지와 함께 항상 보임.
-function buildTitleBlock(settings, hasImg, connectedAbove = false, connectedBelow = false){
+function buildTitleBlock(settings, hasImg, connectedAbove = false, connectedBelow = false, terminal = false){
   if(!settings.logTitleOn) return '';
   const num = (settings.logNumber || '').trim();
   const title = (settings.logTitle || '').trim();
@@ -1560,12 +1897,17 @@ function buildTitleBlock(settings, hasImg, connectedAbove = false, connectedBelo
   const topEdge = hasImg
     ? ``
     : `${showOuterBorder && !connectedAbove ? `border-top:1px solid ${outerBorderColor};` : ''} border-radius:${connectedAbove ? 0 : cardCornerRadiusPx(settings)}px ${connectedAbove ? 0 : cardCornerRadiusPx(settings)}px 0 0;`;
+  // 뒤에 이어질 영역이 없으면 표제 자체가 카드의 끝이다. 내부 구분선 대신
+  // 기존 외곽선 설정으로 테두리를 닫고 아래 모서리만 마무리한다.
+  const bottomEdge = terminal
+    ? ` ${showOuterBorder ? `border-bottom:1px solid ${outerBorderColor}; ` : ''}border-bottom-left-radius:${cardCornerRadiusPx(settings)}px; border-bottom-right-radius:${cardCornerRadiusPx(settings)}px;`
+    : '';
   // 단색 미니멀 표제는 하단 여백을 줄이되, 사진 배경 표제는 기본·미니멀의
   // 중심축을 같게 유지한다. 사진 높이는 같아도 하단 패딩이 달라지면 라벨이 움직인다.
   const extraVerticalSpace = coverVerticalSpacePx(settings);
   const padTop = Math.round(22*sm) + extraVerticalSpace;
   const padBottom = titleBottomPaddingPx(
-    MosaicState.settingFlagOn(settings.titleMinimal), imageBackground, sm, extraVerticalSpace
+    !terminal && MosaicState.settingFlagOn(settings.titleMinimal), imageBackground, sm, extraVerticalSpace
   );
   const inlinePadding = cardInlinePaddingCss(settings);
   const W = parseInt(settings.cardWidth) || 750;
@@ -1587,7 +1929,7 @@ function buildTitleBlock(settings, hasImg, connectedAbove = false, connectedBelo
     ? `<div data-mosaic-photo-overlay="true" style="box-sizing:border-box; width:100%; padding:${padTop}px ${inlinePadding} ${padBottom}px; background-color:rgba(0,0,0,.56);"><div style="box-sizing:border-box; width:100%; height:${Math.max(0, imageHeight - padTop - padBottom)}px; display:table; table-layout:fixed;"><div style="display:table-cell; vertical-align:${textVerticalAlign}; text-align:center;">${inner}</div></div></div>`
     : inner;
   const titlePadding = imageBackground ? '0' : `${padTop}px ${inlinePadding} ${padBottom}px`;
-  return `<div data-mosaic-title="true" ${imageBackground ? 'data-mosaic-image-background="true"' : ''} style="font-family:${fontStack(settings.narrFont)}; width:100%; max-width:${W}px; box-sizing:border-box; margin:0 auto; ${imageStyle} ${sideBorders} ${topEdge} ${seamlessBottom} padding:${titlePadding}; text-align:center; overflow-wrap:anywhere; word-break:break-word;">${titleContent}</div>
+  return `<div data-mosaic-title="true"${terminal ? ' data-mosaic-title-divider-available="false"' : ''} ${imageBackground ? 'data-mosaic-image-background="true"' : ''} style="font-family:${fontStack(settings.narrFont)}; width:100%; max-width:${W}px; box-sizing:border-box; margin:0 auto; ${imageStyle} ${sideBorders} ${topEdge}${bottomEdge} ${seamlessBottom} padding:${titlePadding}; text-align:center; overflow-wrap:anywhere; word-break:break-word;">${titleContent}</div>
 `;
 }
 
@@ -1616,6 +1958,11 @@ function resolveProfileJoinState({profilePlacement, showcase, portraitPhotoBackg
     borderlessTopProfile:profilePlacement === 'top' && joinedProfileItems
   };
 }
+
+// 2열→1열로 바꾸는 안쪽 폭. 프로필 배치·모서리·접합선이 함께 사용한다.
+const PROFILE_TWO_COLUMN_CONTENT_BREAKPOINT = 400;
+// 3인 한 줄·5인 2+3은 여백·테두리를 포함한 실제 카드 폭으로 판정한다.
+const PROFILE_THREE_COLUMN_CARD_BREAKPOINT = 680;
 
 function profileRowLengths(profileCount){
   if(profileCount <= 0) return [];
@@ -1670,19 +2017,19 @@ function profileRowSeamFlagsAt(index, columns, rowLengths, rows = profileDisplay
   };
 }
 
-function responsiveProfileSeamWidth(values, fallbackWidth){
+function responsiveProfileSeamWidth(values, fallbackWidth, threeColumnBreakpoint){
   const [narrow, medium, wide] = values.map(value => Number(Boolean(value)));
-  const fallback = fallbackWidth >= 690 ? wide : fallbackWidth >= 500 ? medium : narrow;
+  const fallback = fallbackWidth >= threeColumnBreakpoint ? wide : fallbackWidth >= PROFILE_TWO_COLUMN_CONTENT_BREAKPOINT ? medium : narrow;
   const responsive = unit => {
     if(narrow === medium && medium === wide) return `${narrow}px`;
     const steps = [`${narrow}px`];
     const mediumDifference = medium - narrow;
     const wideDifference = wide - medium;
     if(mediumDifference){
-      steps.push(`${mediumDifference > 0 ? '+' : '-'} clamp(0px, calc(100${unit} - 499px), 1px)`);
+      steps.push(`${mediumDifference > 0 ? '+' : '-'} clamp(0px, calc(100${unit} - ${PROFILE_TWO_COLUMN_CONTENT_BREAKPOINT - 1}px), 1px)`);
     }
     if(wideDifference){
-      steps.push(`${wideDifference > 0 ? '+' : '-'} clamp(0px, calc(100${unit} - 689px), 1px)`);
+      steps.push(`${wideDifference > 0 ? '+' : '-'} clamp(0px, calc(100${unit} - ${threeColumnBreakpoint - 1}px), 1px)`);
     }
     return `clamp(0px, calc(${steps.join(' ')}), 1px)`;
   };
@@ -1735,9 +2082,11 @@ function profilePhotoRowJoinAt(profiles, index, columns, rowLengths, showcase){
 // flex/grid를 쓰지 않고 block·inline-block·table-cell만 사용한다.
 function buildProfileBlock(settings, connectedAbove, removeTopDivider, connectedBelow = false){
   if(!settings.profileOn) return '';
-  const commonEnabled = settings.profileCommonOn !== false;
-  const relationship = commonEnabled ? (settings.profileRelationship || '').trim() : '';
-  const situation = commonEnabled ? (settings.profileSituation || '').trim().replace(/(^|[\s,，])#+(?=\S)/g, '$1') : '';
+  const commonVisibility = MosaicState.savedProfileCommonVisibility(settings);
+  const relationshipHeading = String(settings.profileRelationshipHeading ?? MosaicState.WORK_FIELD_DEFAULTS.profileRelationshipHeading).trim();
+  const situationHeading = String(settings.profileSituationHeading ?? MosaicState.WORK_FIELD_DEFAULTS.profileSituationHeading).trim();
+  const relationship = commonVisibility.profileRelationshipOn ? (settings.profileRelationship || '').trim() : '';
+  const situation = commonVisibility.profileSituationOn ? (settings.profileSituation || '').trim().replace(/(^|[\s,，])#+(?=\S)/g, '$1') : '';
   let profiles = [
     {
       role:settings.profileCharRole ?? 'BOT', key:'bot', prefix:'profileChar',
@@ -1792,7 +2141,8 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
   const portraitPhotoBackgroundOnly = showcase && profiles.length > 0
     && profiles.every(profile => profile.image && profile.backgroundOn);
   const responsivePortraitBackground = portraitPhotoBackgroundOnly && profiles.length > 1;
-  const defaultProfileGap = showcase ? (portraitPhotoBackgroundOnly ? 0 : 2) : 10;
+  const defaultProfileGap = showcase ? (portraitPhotoBackgroundOnly ? 0 : 2)
+    : 10;
   const profileGap = settings.profilePlacement === 'top' && profiles.length > 1
     ? Math.max(0, defaultProfileGap + profileItemGapDeltaPx(settings))
     : defaultProfileGap;
@@ -1816,11 +2166,18 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
   const showOuterBorder = settings.cardBorderOn !== false && !borderlessTopProfile;
   const border = showOuterBorder
     ? (connectedAbove
-        ? `border-left:1px solid ${pal.shellBorder}; border-right:1px solid ${pal.shellBorder}; ${connectedBelow ? '' : `border-bottom:1px solid ${pal.shellBorder};`} ${removeTopDivider ? '' : coverDividerTopCss(settings, pal.divider)}`
+        ? `border-left:1px solid ${pal.shellBorder}; border-right:1px solid ${pal.shellBorder}; ${connectedBelow ? '' : `border-bottom:1px solid ${pal.shellBorder};`} ${removeTopDivider ? '' : coverDividerCss(settings, pal.divider)}`
         : (connectedBelow
             ? `border-left:1px solid ${pal.shellBorder}; border-right:1px solid ${pal.shellBorder}; border-top:1px solid ${pal.shellBorder};`
             : `border:1px solid ${pal.shellBorder};`))
-    : (connectedAbove && !removeTopDivider ? coverDividerTopCss(settings, pal.divider) : '');
+    : (connectedAbove && !removeTopDivider ? coverDividerCss(settings, pal.divider) : '');
+  const independentProfile = settings.profilePlacement === 'top' && !connectedBelow;
+  const topProfileOwnsDivider = settings.profilePlacement === 'top' && connectedBelow
+    && MosaicState.normalizeCardLayout(settings.cardLayout) !== 'unified';
+  const photoFollowsProfile = settings.profilePlacement === 'top' && connectedBelow && coverImageAvailable(settings);
+  const profileDividerAvailable = !independentProfile && !photoFollowsProfile;
+  const topProfileDivider = profileDividerAvailable && topProfileOwnsDivider && coverSectionDividerEnabled(settings, 'profile')
+    ? coverDividerCss(settings, pal.divider, 'bottom') : '';
   const radius = connectedAbove && connectedBelow ? '0' : (connectedAbove
     ? `0 0 ${cardRadius}px ${cardRadius}px`
     : (connectedBelow ? `${cardRadius}px ${cardRadius}px 0 0` : `${cardRadius}px`));
@@ -1839,9 +2196,13 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     .map(tag => tag.trim().replace(/^#+\s*/, ''))
     .filter(Boolean)))
     .slice(0, 3);
-  // 750px 카드의 3열 칸은 안쪽 여백을 빼면 약 230~250px이다.
-  // 2열의 각 칸이 그보다 좁아지지 않도록 안쪽 폭 500px까지 유지한다.
-  const twoColumnContentBreakpoint = 500;
+  // 작은 화면에서도 2열을 유지하고, 안쪽 폭 400px 미만에서 한 명씩 배치한다.
+  const twoColumnContentBreakpoint = PROFILE_TWO_COLUMN_CONTENT_BREAKPOINT;
+  // 카드 전체 폭 680px에서 3열이 되도록 안쪽 경계로 변환한다.
+  // 해당 폭에서는 clamp(14px,3.5vw,20px)의 좌우 패딩이 각각 20px이다.
+  // 붙임형의 패딩 0과 외곽선 유무도 반영하며, 2열→1열은 안쪽 400px을 유지한다.
+  const profileHorizontalInset = (joinedProfileItems ? 0 : 40) + (showOuterBorder ? 2 : 0);
+  const threeColumnContentBreakpoint = PROFILE_THREE_COLUMN_CARD_BREAKPOINT - profileHorizontalInset;
   const baseProfileCardHeight = large ? 116 : 80;
   // flex/grid 없이도 같은 줄의 카드 높이를 맞출 수 있도록, 출력 전에 각 프로필의
   // 이름·태그·정보가 차지할 줄 수를 보수적으로 계산한다. 아카라이브가 반응형 CSS를
@@ -1870,9 +2231,11 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     });
     return lines;
   };
+  const rowLengths = profileRowLengths(profiles.length);
   const estimatedUsableWidth = Math.max(280, Math.min(W, 750) - 40);
+  const estimatedColumns = profiles.length >= 3 ? 3 : 2;
   const estimatedItemWidth = profiles.length > 1
-    ? Math.max(190, (estimatedUsableWidth - profileGap * 2) / (profiles.length >= 3 ? 3 : 2))
+    ? Math.max(190, (estimatedUsableWidth - profileGap * 2) / estimatedColumns)
     : estimatedUsableWidth;
   const estimateProfileCardHeight = profile => {
     const size = showcase ? 150 : (large ? 88 : 56);
@@ -1889,7 +2252,7 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     const tagSize = large ? 10.5 : 10;
     const descSize = large ? 12 : 11.5;
     const tagsList = formatTags(profile.tags);
-    let textHeight = settings.profileMinimal ? 0 : 9 * 1.35 + 3;
+    let textHeight = 9 * 1.35 + 3;
     if(profile.name) textHeight += estimatedWrappedLines(profile.name, textWidth, nameSize) * nameSize * 1.4;
     if(tagsList.length){
       if(profile.name) textHeight += 6;
@@ -1919,8 +2282,7 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     ? Math.max(baseProfileCardHeight, ...profiles.map(estimateProfileCardHeight))
     : baseProfileCardHeight;
   // 넓은 화면은 3 / 2+2 / 2+3을 따른다. DOM 행을 강제로 분리하지 않아
-  // 중간 폭에서는 전체 인물이 2명씩 다시 흐르고, 안쪽 폭 500px 미만에서 한 명씩 놓인다.
-  const rowLengths = profileRowLengths(profiles.length);
+  // 중간 폭에서는 전체 인물이 2명씩 다시 흐르고, 안쪽 폭 400px 미만에서 한 명씩 놓인다.
   const displayRows = [1, 2, 3].map(columns => profileDisplayRows(columns, rowLengths));
   const rowForIndex = index => profileLogicalRowAt(index, rowLengths);
   const partialPortraitPhotoRows = showcase && !portraitPhotoBackgroundOnly
@@ -1937,7 +2299,7 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
   const profileSeamFallbackWidth = profileCornerWidth;
   const responsiveProfileLength = (values, maximum) => {
     const [narrow, medium, wide] = values;
-    const fallback = profileCornerWidth >= 690 ? wide
+    const fallback = profileCornerWidth >= threeColumnContentBreakpoint ? wide
       : profileCornerWidth >= twoColumnContentBreakpoint ? medium : narrow;
     if(narrow === medium && medium === wide){
       return { fallback:`${fallback}px`, responsive:`${narrow}px` };
@@ -1946,10 +2308,10 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     const mediumDifference = medium - narrow;
     const wideDifference = wide - medium;
     if(mediumDifference){
-      steps.push(`${mediumDifference > 0 ? '+' : '-'} clamp(0px, calc(100cqw - 499px), ${Math.abs(mediumDifference)}px)`);
+      steps.push(`${mediumDifference > 0 ? '+' : '-'} clamp(0px, calc(100cqw - ${twoColumnContentBreakpoint - 1}px), ${Math.abs(mediumDifference)}px)`);
     }
     if(wideDifference){
-      steps.push(`${wideDifference > 0 ? '+' : '-'} clamp(0px, calc(100cqw - 689px), ${Math.abs(wideDifference)}px)`);
+      steps.push(`${wideDifference > 0 ? '+' : '-'} clamp(0px, calc(100cqw - ${threeColumnContentBreakpoint - 1}px), ${Math.abs(wideDifference)}px)`);
     }
     return {
       fallback:`${fallback}px`,
@@ -1999,10 +2361,10 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     const bottomLeftRadius = responsiveProfileLength(radiusValues('bottomLeft'), 10);
     const rightSeam = responsiveProfileSeamWidth(layout.rows.map(row =>
       row.joined && row.axis === 'horizontal' && row.position < row.length - 1
-    ), profileSeamFallbackWidth);
+    ), profileSeamFallbackWidth, threeColumnContentBreakpoint);
     const bottomSeam = responsiveProfileSeamWidth(layout.rows.map(row =>
       row.joined && row.axis === 'vertical' && row.position < row.length - 1
-    ), profileSeamFallbackWidth);
+    ), profileSeamFallbackWidth, threeColumnContentBreakpoint);
     const seamColor = 'rgba(128,128,128,.22)';
     return {
       wrapper:`padding-top:0; padding-bottom:${bottomPadding.fallback}; padding-bottom:${bottomPadding.responsive}; padding-left:${leftPadding.fallback}; padding-left:${leftPadding.responsive}; padding-right:${rightPadding.fallback}; padding-right:${rightPadding.responsive};`,
@@ -2010,9 +2372,8 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
       seam:`border-right:${rightSeam.fallback} solid ${seamColor}; border-right-width:${rightSeam.viewport}; border-right-width:${rightSeam.container}; border-bottom:${bottomSeam.fallback} solid ${seamColor}; border-bottom-width:${bottomSeam.viewport}; border-bottom-width:${bottomSeam.container};`
     };
   };
-  // 브라우저가 게시용 inline style을 직렬화하면 cqw 선언과 고정 폴백이 한
-  // border-radius 값으로 합쳐질 수 있다. 구형 모바일 WebView에서는 그 값 전체가
-  // 무효가 되므로, 보이는 사진·배경 요소에 vw 기반 모서리를 직접 둔다.
+  // vw는 구형 WebView용 폴백이다. 3칸 행은 카드가 부모 폭에 맞춰 줄어들어도
+  // 실제 배치와 모서리가 함께 바뀌도록 안쪽 컨테이너 기준을 마지막에 적용한다.
   const profileCornersAt = (index, columns) => {
     const rows = displayRows[columns - 1];
     const first = rows[0] || [];
@@ -2025,21 +2386,24 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
   const profileCornerCss = index => {
     if(!joinedProfileRadius) return '';
     const layouts = [profileCornersAt(index, 1), profileCornersAt(index, 2), profileCornersAt(index, 3)];
-    const cornerValue = (key, radius) => {
+    const cornerValue = (key, radius, unit = 'vw') => {
       if(!radius) return '0px';
-      const values = layouts.slice(0, profileCornerWidth < 500 ? 1 : profileCornerWidth < 690 ? 2 : 3)
+      const values = layouts.slice(0, profileCornerWidth < twoColumnContentBreakpoint ? 1 : profileCornerWidth < threeColumnContentBreakpoint ? 2 : 3)
         .map(layout => Number(layout[key]));
       if(values.every(value => value === values[0])) return values[0] ? `${radius}px` : '0px';
-      const rising = breakpoint => `clamp(0px,calc(10000vw - ${breakpoint * 100 - 16}px),${radius}px)`;
-      const falling = breakpoint => `clamp(0px,calc(${breakpoint * 100}px - 10000vw),${radius}px)`;
-      if(values.length === 2) return values[0] ? falling(500) : rising(500);
-      if(values[0] === values[1]) return values[1] ? falling(690) : rising(690);
-      if(values[1] === values[2]) return values[0] ? falling(500) : rising(500);
+      const boundary = breakpoint => unit === 'vw' && rowLengths.includes(3) ? breakpoint + profileHorizontalInset : breakpoint;
+      const rising = breakpoint => `clamp(0px,calc(10000${unit} - ${boundary(breakpoint) * 100 - 16}px),${radius}px)`;
+      const falling = breakpoint => `clamp(0px,calc(${boundary(breakpoint) * 100}px - 10000${unit}),${radius}px)`;
+      if(values.length === 2) return values[0] ? falling(twoColumnContentBreakpoint) : rising(twoColumnContentBreakpoint);
+      if(values[0] === values[1]) return values[1] ? falling(threeColumnContentBreakpoint) : rising(threeColumnContentBreakpoint);
+      if(values[1] === values[2]) return values[0] ? falling(twoColumnContentBreakpoint) : rising(twoColumnContentBreakpoint);
       return values[1]
-        ? `min(${rising(500)},${falling(690)})`
-        : `max(${falling(500)},${rising(690)})`;
+        ? `min(${rising(twoColumnContentBreakpoint)},${falling(threeColumnContentBreakpoint)})`
+        : `max(${falling(twoColumnContentBreakpoint)},${rising(threeColumnContentBreakpoint)})`;
     };
-    return `border-radius:${cornerValue('topLeft', joinedProfileTopRadius)} ${cornerValue('topRight', joinedProfileTopRadius)} ${cornerValue('bottomRight', joinedProfileBottomRadius)} ${cornerValue('bottomLeft', joinedProfileBottomRadius)};`;
+    const viewportCorners = `border-radius:${cornerValue('topLeft', joinedProfileTopRadius)} ${cornerValue('topRight', joinedProfileTopRadius)} ${cornerValue('bottomRight', joinedProfileBottomRadius)} ${cornerValue('bottomLeft', joinedProfileBottomRadius)};`;
+    if(!rowLengths.includes(3)) return viewportCorners;
+    return `${viewportCorners} border-top-left-radius:${cornerValue('topLeft', joinedProfileTopRadius, 'cqw')}; border-top-right-radius:${cornerValue('topRight', joinedProfileTopRadius, 'cqw')}; border-bottom-right-radius:${cornerValue('bottomRight', joinedProfileBottomRadius, 'cqw')}; border-bottom-left-radius:${cornerValue('bottomLeft', joinedProfileBottomRadius, 'cqw')};`;
   };
   const previewCornerTokens = (index, columns) => {
     if(!joinedProfileRadius) return '';
@@ -2076,13 +2440,13 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     const narrow = flagsAt(1);
     const medium = flagsAt(2);
     const wide = flagsAt(3);
-    const fallback = W - (showOuterBorder ? 2 : 0) >= 690 ? wide
+    const fallback = W - (showOuterBorder ? 2 : 0) >= threeColumnContentBreakpoint ? wide
       : W - (showOuterBorder ? 2 : 0) >= twoColumnContentBreakpoint ? medium : narrow;
     const rightWidth = responsiveProfileSeamWidth(
-      [narrow.right, medium.right, wide.right], profileSeamFallbackWidth
+      [narrow.right, medium.right, wide.right], profileSeamFallbackWidth, threeColumnContentBreakpoint
     );
     const bottomWidth = responsiveProfileSeamWidth(
-      [narrow.bottom, medium.bottom, wide.bottom], profileSeamFallbackWidth
+      [narrow.bottom, medium.bottom, wide.bottom], profileSeamFallbackWidth, threeColumnContentBreakpoint
     );
     const seamColor = 'rgba(128,128,128,.22)';
     return `border-right:${Number(fallback.right)}px solid ${seamColor}; border-right-width:${rightWidth.viewport}; border-right-width:${rightWidth.container}; border-bottom:${Number(fallback.bottom)}px solid ${seamColor}; border-bottom-width:${bottomWidth.viewport}; border-bottom-width:${bottomWidth.container};`;
@@ -2099,7 +2463,7 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     const emphasisColor = imageBackground ? '#ffffff' : settings.emphasisColor;
     const nameColor = imageBackground ? '#ffffff' : profile.color;
     const secondaryColor = imageBackground ? '#eeeeee' : softBodyTextColor(settings, profile.color);
-    const role = settings.profileMinimal || !profile.role.trim()
+    const role = !profile.role.trim()
       ? ''
       : `<p data-mosaic-profile-field="${profileFieldPrefix}Role" style="margin:0 0 3px; color:${secondaryColor}; font-size:9px; font-weight:700; line-height:1.35; letter-spacing:1.4px; text-align:${textAlign};">${MosaicParser.escapeHTML(profile.role)}</p>`;
     const profileLinkUrl = profileFieldPrefix === 'profileChar' ? settings.subCharUrl : profileFieldPrefix === 'profileUser' ? settings.subUserUrl : '';
@@ -2119,11 +2483,11 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
       ? `<p data-mosaic-profile-field="${profileFieldPrefix}Desc" style="box-sizing:border-box; width:100%; margin:${profile.name || tagsList.length ? 6 : 0}px 0 0; color:${secondaryColor}; font-size:${large ? 12 : 11.5}px; font-weight:400; line-height:1.55; letter-spacing:-0.1px; text-align:${textAlign}; overflow-wrap:anywhere; word-break:break-word; white-space:normal; font-family:${fontStack(settings.narrFont)};">${MosaicParser.processInline(profile.desc, emphasisColor).replace(/\r?\n/g, '<br>')}</p>`
       : '';
     const text = `${role}${name}${tags}${desc}`;
-    // 3칸 행은 안쪽 폭 690px 이상에서 3열, 500~689px에서 2열, 그 아래에서 1열이다.
-    // 2칸 행은 안쪽 폭 500px에서 2열→1열로 바뀐다. 출력 HTML에서도 동작한다.
+    // 3칸 행은 여백·테두리를 포함한 카드 폭 680px부터 3열이다. 3인·5인이 공유한다.
+    // 2칸 행은 안쪽 폭 400px에서 2열→1열로 바뀐다. 출력 HTML에서도 동작한다.
     // 첫 width:100%는 min()/max()가 제거되는 구형 WebView의 안전 폴백이다.
     const twoColumnBreakpoint = twoColumnContentBreakpoint + profileGap;
-    const threeColumnBreakpoint = 690 + profileGap;
+    const threeColumnBreakpoint = threeColumnContentBreakpoint + profileGap;
     // 홀수 인원의 마지막 카드는 2열에서 혼자 남으므로 한 명짜리 카드처럼 전폭을 쓴다.
     const fillsTwoColumnRow = row.length === 3
       && profileIndex === profiles.length - 1 && profiles.length % 2 === 1;
@@ -2180,10 +2544,10 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
         profileRowSeamFlagsAt(profileIndex, columns, rowLengths, displayRows[columns - 1])
       );
       const rightSeam = responsiveProfileSeamWidth(
-        seamLayouts.map(layout => layout.right), profileSeamFallbackWidth
+        seamLayouts.map(layout => layout.right), profileSeamFallbackWidth, threeColumnContentBreakpoint
       );
       const topSeam = responsiveProfileSeamWidth(
-        seamLayouts.map(layout => layout.top), profileSeamFallbackWidth
+        seamLayouts.map(layout => layout.top), profileSeamFallbackWidth, threeColumnContentBreakpoint
       );
       // 사진은 선 아래까지 칠하고, 접합선만 반투명하게 얹는다.
       const photoJointColor = 'rgba(128,128,128,.22)';
@@ -2206,20 +2570,22 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     }
     const imageTextSpacing = large ? 12 : 10;
     const imageColumnWidth = size + imageTextSpacing;
-    // 미니·클래식은 사진 칸과 실제 텍스트 폭을 하나의 inline-table로 묶어 카드의
-    // 정중앙에 놓는다. 기존 width:100% 표는 남는 텍스트 셀까지 묶음 폭으로 계산해
-    // 사진이 있는 프로필만 왼쪽으로 치우쳐 보였다. 실제 table 태그는 사용하지 않아
-    // 아카라이브의 게시판 표 테두리 스타일도 적용되지 않는다.
+    // 미니·클래식은 사진과 글을 함께 가운데 정렬하되, 글 영역은 사진 칸을 뺀 폭으로 제한한다.
+    // auto-layout table은 줄바꿈하지 않는 긴 태그 때문에 max-width를 넘어 커질 수 있어
+    // 소개글까지 밀어낸다. inline-block 두 칸은 소개가 실제 남은 폭 안에서 줄바꿈되게 한다.
     const imageProfilePadding = large ? 14 : 12;
     const imageProfileInnerHeight = Math.max(size, sharedProfileCardHeight - imageProfilePadding * 2);
-    return wrapProfileItem(`<div style="box-sizing:border-box; width:100%; min-height:${sharedProfileCardHeight}px; padding:${imageProfilePadding}px 14px; background-color:${profileCardBg}; border-radius:${compactRadius}px; ${cornerCss}${compactSeam} overflow-wrap:anywhere; word-break:break-word; text-align:center;"><div style="box-sizing:border-box; width:100%; min-height:${imageProfileInnerHeight}px; height:${imageProfileInnerHeight}px; display:table; table-layout:fixed;"><div style="display:table-cell; vertical-align:middle; text-align:center;"><div style="box-sizing:border-box; width:auto; max-width:100%; display:inline-table; table-layout:auto; margin:0; vertical-align:middle; text-align:left;"><div style="box-sizing:border-box; display:table-cell; width:${imageColumnWidth}px; padding-right:${imageTextSpacing}px; vertical-align:middle;">${image}</div><div style="box-sizing:border-box; display:table-cell; width:auto; vertical-align:middle; font-family:${fontStack(settings.narrFont)}; overflow-wrap:anywhere; word-break:break-word;">${text}</div></div></div></div></div>`);
+    return wrapProfileItem(`<div style="box-sizing:border-box; width:100%; min-height:${sharedProfileCardHeight}px; padding:${imageProfilePadding}px 14px; background-color:${profileCardBg}; border-radius:${compactRadius}px; ${cornerCss}${compactSeam} overflow-wrap:anywhere; word-break:break-word; text-align:center;"><div style="box-sizing:border-box; width:100%; min-height:${imageProfileInnerHeight}px; height:${imageProfileInnerHeight}px; display:table; table-layout:fixed;"><div style="display:table-cell; vertical-align:middle; text-align:center;"><div style="box-sizing:border-box; width:100%; display:block; margin:0; font-size:0; text-align:center;"><div style="box-sizing:border-box; display:inline-block; width:${imageColumnWidth}px; padding-right:${imageTextSpacing}px; vertical-align:middle; text-align:left;">${image}</div><div style="box-sizing:border-box; display:inline-block; width:auto; max-width:calc(100% - ${imageColumnWidth}px); vertical-align:middle; text-align:left; font-family:${fontStack(settings.narrFont)}; overflow-wrap:anywhere; word-break:break-word;">${text}</div></div></div></div></div>`);
   });
 
   // 항목을 하나의 흐름에 놓아 최대 5명까지 2+3→2+2+1로 접힌다.
-  const profileBreakpoint = rowLengths.some(length => length === 3) ? 690 : twoColumnContentBreakpoint;
+  const profileBreakpoint = rowLengths.some(length => length === 3) ? threeColumnContentBreakpoint : twoColumnContentBreakpoint;
   const outerHalfGap = `clamp(0px, calc(100000% - ${(twoColumnContentBreakpoint - 1) * 1000}px), ${profileGap / 2}px)`;
+  const profileGridSpacing = joinedProfileItems
+    ? 'width:100%; margin-left:0; margin-bottom:0;'
+    : `width:calc(100% + ${outerHalfGap} + ${outerHalfGap}); margin-left:calc(0px - ${outerHalfGap}); margin-bottom:-${profileGap}px;`;
   const profileGrid = profileItems.length
-    ? `<div data-mosaic-profile-grid="true" style="box-sizing:border-box; ${joinedProfileItems ? 'width:100%; margin-left:0; margin-bottom:0;' : `width:calc(100% + ${outerHalfGap} + ${outerHalfGap}); margin-left:calc(0px - ${outerHalfGap}); margin-bottom:-${profileGap}px;`} display:block; text-align:center; font-size:0; white-space:normal;">${profileItems.join('')}</div>`
+    ? `<div data-mosaic-profile-grid="true" style="box-sizing:border-box; ${profileGridSpacing} max-width:none !important; display:block; text-align:center; font-size:0; white-space:normal;">${profileItems.join('')}</div>`
     : '';
   const profileItemsRow = profileGrid
     // 행의 잘림은 보조 안전망이다. 실제 윗·아랫모서리는 사진/배경 면에 직접 둔다.
@@ -2242,40 +2608,14 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
   const relationshipDots = relationshipItems
     .map((item, index) => `<span data-mosaic-profile-field="profileRelationship${index + 1}">${multiline(item)}</span>`)
     .join(`<span aria-hidden="true" style="margin:0 5px;">·</span>`);
-  const relationshipTextLength = relationshipItems
-    .map(item => MosaicParser.stripMarkers(item))
-    .join(' · ')
-    .length;
-  const minimalRelationshipIsLong = relationshipTextLength > 30;
-  const minimalRelationshipWrap = minimalRelationshipIsLong
-    ? 'white-space:normal; overflow-wrap:normal !important; word-break:keep-all !important;'
-    : 'white-space:nowrap; overflow-wrap:normal !important; word-break:keep-all !important;';
-
-  // 아카라이브의 게시판 전역 table 스타일은 실제 table/td에 테두리를 강제로 만들고
-  // 가운데 셀을 다시 압축한다. 구조 요소를 한 개의 일반 블록으로 줄이고, 블록 중앙에
-  // 0.5px 배경선을 그린 뒤 문구 배경으로 가운데만 가리면 외부 table/flex CSS와 무관하게
-  // 미리보기와 같은 간격을 유지할 수 있다.
-  const minimalLineColor = mixHex(pal.cardBg, pal.divider, 0.82);
-  const minimalRelationshipMaxWidth = minimalRelationshipIsLong ? 'max-width:60%;' : '';
-  const minimalRelationshipRow = relationship
-    ? `<div style="box-sizing:border-box; width:100%; margin:0; padding:0; border:0; text-align:center; background-color:transparent; ${transparentProfileOuter ? '' : `background-image:linear-gradient(to right, ${minimalLineColor}, ${minimalLineColor}); background-position:center center; background-repeat:no-repeat; background-size:100% 0.5px;`}"><span style="box-sizing:border-box; display:inline-block; ${minimalRelationshipMaxWidth} margin:0; padding:0 8px; border:0; background-color:${transparentProfileOuter ? 'transparent' : pal.cardBg} !important; color:${pal.caption}; font-size:10.5px; font-weight:400; line-height:1.3; letter-spacing:-0.1px; text-align:center; ${minimalRelationshipWrap}">${relationshipDots}</span></div>`
-    : '';
-  const minimalSituationRow = situation
-    ? `<p data-mosaic-profile-field="profileSituation" style="margin:${relationship ? 8 : 0}px 0 0; color:${pal.caption}; font-size:11.5px; font-weight:400; line-height:1.6; letter-spacing:-0.1px; text-align:center;">${multiline(situation)}</p>`
-    : '';
-
-  const commonItems = settings.profileMinimal
-    ? ((relationship || situation)
-        ? `<div style="box-sizing:border-box; width:100%; padding:3px 14px 2px; text-align:center; word-break:break-word; font-size:0; font-family:${fontStack(settings.narrFont)};"><div style="box-sizing:border-box; width:100%; max-width:640px; display:inline-block; vertical-align:top; text-align:center;">${minimalRelationshipRow}${minimalSituationRow}</div></div>`
-        : '')
-    : [
-        relationship
-          ? `<div style="width:100%;"><div style="box-sizing:border-box; width:100%; padding:10px 14px 11px; background-color:${commonBoxBg}; border-radius:10px; text-align:center; word-break:break-word; font-family:${fontStack(settings.narrFont)};"><p style="margin:0 0 6px; color:${pal.caption}; font-size:9px; font-weight:700; line-height:1.35; letter-spacing:1.4px; text-align:center;">RELATIONSHIP</p><p style="margin:0; color:${pal.caption}; font-size:10.5px; font-weight:400; line-height:1.3; letter-spacing:-0.1px; text-align:center;">${relationshipDots}</p></div></div>`
-          : '',
-        situation
-          ? `<div style="width:100%; margin-top:${relationship ? 10 : 0}px;"><div style="box-sizing:border-box; width:100%; padding:12px 14px; background-color:${commonBoxBg}; border-radius:10px; text-align:center; word-break:break-word;"><div style="font-family:${fontStack(settings.narrFont)};"><p style="margin:0 0 5px; color:${pal.caption}; font-size:9px; font-weight:700; line-height:1.35; letter-spacing:1.4px; text-align:center;">SITUATION</p><p data-mosaic-profile-field="profileSituation" style="margin:0; color:${pal.caption}; font-size:11.5px; font-weight:400; line-height:1.6; letter-spacing:-0.1px; text-align:center;">${multiline(situation)}</p></div></div></div>`
-          : ''
-      ].join('');
+  const commonItems = [
+    relationship
+      ? `<div style="width:100%;"><div style="box-sizing:border-box; width:100%; padding:10px 14px 11px; background-color:${commonBoxBg}; border-radius:10px; text-align:center; word-break:break-word; font-family:${fontStack(settings.narrFont)};">${relationshipHeading ? `<p data-mosaic-profile-field="profileRelationshipHeading" style="margin:0 0 6px; color:${pal.caption}; font-size:9px; font-weight:700; line-height:1.35; letter-spacing:1.4px; text-align:center;">${MosaicParser.escapeHTML(relationshipHeading)}</p>` : ''}<p style="margin:0; color:${pal.caption}; font-size:10.5px; font-weight:400; line-height:1.3; letter-spacing:-0.1px; text-align:center;">${relationshipDots}</p></div></div>`
+      : '',
+    situation
+      ? `<div style="width:100%; margin-top:${relationship ? 10 : 0}px;"><div style="box-sizing:border-box; width:100%; padding:12px 14px; background-color:${commonBoxBg}; border-radius:10px; text-align:center; word-break:break-word;"><div style="font-family:${fontStack(settings.narrFont)};">${situationHeading ? `<p data-mosaic-profile-field="profileSituationHeading" style="margin:0 0 5px; color:${pal.caption}; font-size:9px; font-weight:700; line-height:1.35; letter-spacing:1.4px; text-align:center;">${MosaicParser.escapeHTML(situationHeading)}</p>` : ''}<p data-mosaic-profile-field="profileSituation" style="margin:0; color:${pal.caption}; font-size:11.5px; font-weight:400; line-height:1.6; letter-spacing:-0.1px; text-align:center;">${multiline(situation)}</p></div></div></div>`
+      : ''
+  ].join('');
 
   const commonSection = commonItems
     ? `<div style="box-sizing:border-box; width:100%; margin-top:${profileRow ? 10 : 0}px; ${joinedProfileItems ? 'padding:0 clamp(14px,3.5vw,20px) clamp(14px,3vw,18px);' : ''}">${commonItems}</div>`
@@ -2287,6 +2627,13 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
     : relationship || situation
     ? 'padding:16px 18px; padding:clamp(14px,3vw,18px) clamp(14px,3.5vw,20px);'
     : 'padding:19px 18px; padding:clamp(17px,3vw,21px) clamp(14px,3.5vw,20px);';
+  // 연결형은 표제와 같은 기준으로 아래 여백을 줄인다. 독립형은 유지하며,
+  // 간격 0 사진은 바깥 패딩 자체가 없어 추가로 줄이지 않는다.
+  const bottomReduction = profileDividerAvailable && MosaicState.savedProfileDividerMinimal(settings)
+    ? Math.round(COVER_DIVIDER_OMIT_PADDING * spacingMult(settings)) : 0;
+  const compactBottomPadding = bottomReduction && !joinedProfileItems
+    ? ` padding-bottom:${Math.max(0, (relationship || situation ? 16 : 19) - bottomReduction)}px; padding-bottom:max(0px, calc(${relationship || situation ? 'clamp(14px,3vw,18px)' : 'clamp(17px,3vw,21px)'} - ${bottomReduction}px));`
+    : '';
   const bottomMargin = settings.profilePlacement === 'top' && MosaicState.normalizeCardLayout(settings.cardLayout) !== 'unified'
     ? 20 + profileTitleGapPx(settings)
     : 20;
@@ -2294,18 +2641,18 @@ function buildProfileBlock(settings, connectedAbove, removeTopDivider, connected
   // 네모난 쐐기처럼 남지 않게 한다. 선택한 카드색은 각 인물의 실제 면에 유지된다.
   const outerBackground = transparentProfileOuter || (borderlessTopProfile && joinedProfileItems && !commonItems)
     ? 'transparent' : pal.cardBg;
-  const photoReachesProfileEdge = joinedProfileItems && profiles.length > 0 && !commonItems
+  const photoReachesProfileTop = joinedProfileItems && profiles.length > 0
     && profiles.every(profile => profile.image && profile.backgroundOn);
+  const photoReachesProfileEdge = photoReachesProfileTop && !commonItems;
   // 바깥 잘림은 보조 안전망이며, 게시판 모바일의 모서리는 실제 면이 직접 그린다.
-  return `<div data-mosaic-profile="true" ${borderlessTopProfile ? 'data-mosaic-borderless-top="true" ' : ''}${photoReachesProfileEdge ? 'data-mosaic-photo-profile="true" ' : ''}style="font-family:${fontStack(settings.narrFont)}; display:block; width:100%; max-width:${W}px; box-sizing:border-box; margin:0 auto ${bottomMargin}px; ${border} border-radius:${radius}; background-color:${outerBackground}; ${outerPadding} overflow:hidden;"><div style="display:block; box-sizing:border-box; width:100%;">${profileRow}${commonSection}</div></div>\n`;
+  return `<div data-mosaic-profile="true" data-mosaic-profile-divider-available="${profileDividerAvailable}" ${borderlessTopProfile ? 'data-mosaic-borderless-top="true" ' : ''}${photoReachesProfileTop ? 'data-mosaic-photo-profile-top="true" ' : ''}${photoReachesProfileEdge ? 'data-mosaic-photo-profile="true" ' : ''}style="font-family:${fontStack(settings.narrFont)}; display:block; width:100%; max-width:${W}px; box-sizing:border-box; margin:0 auto ${bottomMargin}px; ${border} ${topProfileDivider} border-radius:${radius}; background-color:${outerBackground}; ${outerPadding}${compactBottomPadding} overflow:hidden;"><div style="display:block; box-sizing:border-box; width:100%;">${profileRow}${commonSection}</div></div>\n`;
 }
 
 function footerSpacing(settings){
   const number = Number(settings.footerBodyGap);
   const extra = Number.isFinite(number) ? Math.max(-60, Math.min(80, number)) : 0;
-  const total = Math.max(0, Math.max(0, Math.round(28 * spacingMult(settings)) + cardBodyBottomSpacePx(settings)) + 14 + extra);
-  const paddingTop = Math.min(14, total);
-  return { marginTop:total - paddingTop, paddingTop };
+  // 본문 위 기본 여백보다 8px 넓히고, 꼬리말 간격의 사용자 추가값은 독립적으로 적용한다.
+  return cardBodyVerticalPaddingCss(extra + CARD_BODY_PADDING_OFFSET + FOOTER_BODY_GAP_OFFSET);
 }
 
 function buildFooter(settings){
@@ -2316,8 +2663,7 @@ function buildFooter(settings){
   const pal = tonePalette(settings);
   // 꼬리말은 항상 낮은 위계의 미니멀 서명으로 출력한다.
   const footerColor = pal.footerText;
-  // 선은 없애되 기존 여백은 유지해 본문과 너무 가까워지지 않게 한다.
-  const { marginTop, paddingTop:topPadding } = footerSpacing(settings);
+  const topPadding = footerSpacing(settings);
   // 작은 꼬리말 크기 유지
   const footerFontSize = 10.5;
   // 모바일 Safari와 게시판의 링크 자동 확대가 상속 글자 크기를 따로 키우지 못하도록
@@ -2327,9 +2673,9 @@ function buildFooter(settings){
   const toolText = `<span style="${linkStyle}">조각로그</span>`;
   const toolLink = MosaicState.outputThemeTransparent(settings.outputTheme)
     ? toolText
-    : `<a href="https://arca.live/b/characterai/176749943" target="_blank" rel="noopener noreferrer" style="${linkStyle}">${toolText}</a>`;
-  const authorText = author ? ` <span style="color:${footerColor}; -webkit-text-fill-color:${footerColor}; ${fixedTextStyle}">©${MosaicParser.processInline(author, settings.emphasisColor)}</span>` : '';
-  return `    <div data-mosaic-footer="true" style="margin-top:${marginTop}px; padding-top:${topPadding}px; text-align:center; color:${footerColor}; font-size:${footerFontSize}px; line-height:1.5; letter-spacing:0.3px; font-family:${fontStack(settings.narrFont)}; -webkit-text-size-adjust:100%; text-size-adjust:100%;">${toolLink}${authorText}</div>\n`;
+    : `<a href="https://mosaic-log.github.io/" target="_blank" rel="noopener noreferrer" style="${linkStyle}">${toolText}</a>`;
+  const authorText = author ? ` <span data-mosaic-footer-author="true" style="color:${footerColor}; -webkit-text-fill-color:${footerColor}; ${fixedTextStyle}">©${MosaicParser.processInline(author, settings.emphasisColor)}</span>` : '';
+  return `    <div data-mosaic-footer="true" style="margin-top:0; padding-top:${topPadding}; text-align:center; color:${footerColor}; font-size:${footerFontSize}px; line-height:1.5; letter-spacing:0.3px; font-family:${fontStack(settings.narrFont)}; -webkit-text-size-adjust:100%; text-size-adjust:100%;">${toolLink}${authorText}</div>\n`;
 }
 
 function buildCreditLink(contentHTML, rawUrl, color){
@@ -2369,11 +2715,11 @@ function buildCredit(settings){
     ? Math.min(900, requestedCreditWidth) : 380);
   const neutralCardBg = neutralHex(pal.cardBg);
   const darkBackground = textColorFor(neutralCardBg) === '#ffffff';
-  const creditNeutral = darkBackground ? '#ffffff' : '#000000';
   const transparentCredit = MosaicState.settingFlagOn(settings.creditTransparentOn) || MosaicState.outputThemeTransparent(settings.outputTheme);
   const creditBg = MosaicState.outputThemeTransparent(settings.outputTheme) ? 'transparent' : creditBackground(settings);
   const creditBorder = 'rgba(128,128,128,.22)';
-  const creditDivider = mixHex(pal.boxBg, creditNeutral, darkBackground ? 0.07 : 0.045);
+  // 크레딧 항목 구분선은 카드색·투명 여부와 관계없이 같은 밝은 회색을 쓴다.
+  const creditDivider = '#e9e9e9';
   const labelColor = !transparentCredit && darkBackground ? '#777777'
     : mixHex(pal.caption, pal.cardBg, darkBackground ? 0.04 : 0.08);
   const valueColor = !transparentCredit && darkBackground ? '#555555'
@@ -2411,41 +2757,75 @@ function buildCredit(settings){
   return `<div data-mosaic-credit="true" style="box-sizing:border-box; width:100%; max-width:${creditWidth}px; margin:${creditMargin}; padding:${creditPadding}; border:${MosaicState.settingFlagOn(settings.creditBorderOn) ? `1px solid ${creditBorder}` : '0'}; border-radius:0; background-color:${creditBg}; color:${valueColor}; font-family:${font}; -webkit-text-size-adjust:100%; text-size-adjust:100%;">${rows}</div>\n`;
 }
 
-// 코멘트에서는 독립된 [IMG] 줄과 Shift+Enter의 줄 끝 [BR]만 해석한다.
-// 나머지 글자와 이미지 캡션은 escapeTextHTML을 거쳐 다른 본문 문법/HTML을 실행하지 않는다.
+// 코멘트는 줄바꿈·독립된 이미지·부분접기만 해석하고 나머지는 일반 글자로 보존한다.
 function commentParagraphEntries(value){
-  const lines = String(value || '').split('\n');
+  const source = String(value || '').replace(/\r\n?/g, '\n');
+  if(!source.trim()) return [];
+  const lines = source.split('\n');
   const entries = [];
+  let fold = null, paragraph = null;
   for(let raw = 0; raw < lines.length; raw++){
-    let rawEnd = raw;
-    let current = String(lines[rawEnd]).trim();
-    if(!current) continue;
-    const image = parseBodyImageLine(current);
-    if(image){
-      entries.push({raw, rawEnd, parts:[current], image});
+    const current = lines[raw].trim();
+    const open = current.match(/^\[접기(?:\s+(.+?))?\]$/);
+    if(open && !fold){
+      fold = {raw, rawEnd:lines.length - 1, title:(open[1] || '접기').trim(), children:[]};
+      entries.push(fold);
+      paragraph = null;
       continue;
     }
-    const parts = [];
-    while(/\[BR\]\s*$/i.test(current) && rawEnd + 1 < lines.length){
-      parts.push(current.replace(/\[BR\]\s*$/i, '').trim());
-      const next = String(lines[rawEnd + 1]).trim();
-      // [BR] 연결도 독립된 이미지 줄을 삼키지 않는다.
-      if(parseBodyImageLine(next)){ current = null; break; }
-      rawEnd++;
-      current = next;
+    if(current === '[/접기]'){
+      if(fold) fold.rawEnd = raw;
+      fold = null;
+      paragraph = null;
+      continue;
     }
-    if(current !== null) parts.push(current);
-    entries.push({ raw, rawEnd, parts });
-    raw = rawEnd;
+    const target = fold ? fold.children : entries;
+    const image = parseBodyImageLine(current);
+    if(image){
+      target.push({raw, rawEnd:raw, parts:[current], image});
+      paragraph = null;
+      continue;
+    }
+    if(!paragraph){
+      paragraph = {raw, rawEnd:raw, parts:[]};
+      target.push(paragraph);
+    }
+    // 이전 버전의 줄 끝 [BR]도 받되, 입력한 엔터와 빈 줄은 각각 그대로 보존한다.
+    paragraph.parts.push(lines[raw].replace(/\[BR\]\s*$/i, ''));
+    paragraph.rawEnd = raw;
   }
   return entries;
 }
 
+const COMMENT_BR_PATTERN = /<br\s*\/?>/gi;
+
+function commentTextProjection(value){
+  const source = String(value), map = [], ends = [];
+  let text = '', cursor = 0;
+  const append = end => {
+    while(cursor < end){ text += source[cursor]; map.push(cursor); ends.push(++cursor); }
+  };
+  for(const match of source.matchAll(COMMENT_BR_PATTERN)){
+    append(match.index);
+    text += '\n'; map.push(match.index); ends.push(match.index + match[0].length);
+    cursor = match.index + match[0].length;
+  }
+  append(source.length);
+  return {text, map, ends};
+}
+
+function commentTextHTML(text){
+  // 속성 없는 br만 줄바꿈으로 받는다. 다른 태그는 기존처럼 글자로 출력한다.
+  return String(text).split(COMMENT_BR_PATTERN).map(MosaicParser.escapeTextHTML).join('<br>');
+}
+
 function buildCommentBlock(comment, settings){
   const paragraphStyle = settings.commentAlign === 'center' ? ' style="text-align:center;"' : '';
-  const entries = commentParagraphEntries(comment.body);
-  const paragraphs = entries.map((entry, index) => {
-    if(!entry.image) return `<p${paragraphStyle}>${entry.parts.map(MosaicParser.escapeTextHTML).join('<br>')}</p>`;
+  const renderEntries = entries => entries.map((entry, index) => {
+    if(entry.children){
+      return `<details><summary>${commentTextHTML(entry.title)}</summary>\n${renderEntries(entry.children).join('\n')}</details>`;
+    }
+    if(!entry.image) return `<p${paragraphStyle}>${entry.parts.map(commentTextHTML).join('<br>')}</p>`;
     const {src, width, caption} = entry.image;
     const imageSrc = src.startsWith('//') ? 'https:' + src : src;
     const align = settings.commentAlign === 'center' ? 'center' : 'left';
@@ -2453,6 +2833,7 @@ function buildCommentBlock(comment, settings){
     const captionHTML = caption ? `<p style="width:${width}%; max-width:100%; margin:7px ${sideMargin} 0; text-align:${align}; font-size:11.5px; line-height:1.5;">${MosaicParser.escapeTextHTML(caption)}</p>` : '';
     return `<div data-mosaic-comment-image="true" style="margin:${index === 0 ? 0 : 16}px 0 ${index === entries.length - 1 ? 0 : 16}px; line-height:0; font-size:0; text-align:${align};"><img src="${MosaicParser.escapeAttr(imageSrc)}" alt="${MosaicParser.escapeAttr(caption)}" class="fr-fic fr-dib" style="width:${width}%; max-width:100%; height:auto; display:block; margin:0 ${sideMargin};">${captionHTML}</div>`;
   });
+  const paragraphs = renderEntries(commentParagraphEntries(comment.body));
   if(!paragraphs.length) return '';
   // 카드 디자인과 섞이지 않도록 배경·외곽선은 두지 않는다. 기본·가운데는
   // 아카라이브 게시글 폭 전체를, 카드 폭만 현재 설정의 max-width를 사용한다.
@@ -2464,7 +2845,6 @@ function buildCommentBlock(comment, settings){
 }
 
 function placeCoverDividerBeforeLeadingComment(html, settings){
-  if(MosaicState.settingFlagOn(settings.titleMinimal)) return html;
   const template = document.createElement('template');
   template.innerHTML = html;
   const sections = Array.from(template.content.children);
@@ -2472,12 +2852,13 @@ function placeCoverDividerBeforeLeadingComment(html, settings){
     section.hasAttribute('data-mosaic-card-index') || section.hasAttribute('data-mosaic-comment-index')
   );
   if(firstBodyIndex < 0 || !sections[firstBodyIndex].hasAttribute('data-mosaic-comment-index')) return html;
-  const titleIndex = sections.findIndex(section => section.hasAttribute('data-mosaic-title'));
-  if(titleIndex < 0 || titleIndex >= firstBodyIndex) return html;
-  const boundary = sections.slice(titleIndex, firstBodyIndex).filter(section =>
+  const boundary = sections.slice(0, firstBodyIndex).filter(section =>
     section.hasAttribute('data-mosaic-title') || section.hasAttribute('data-mosaic-profile')
   ).pop();
   if(!boundary) return html;
+  const kind = boundary.hasAttribute('data-mosaic-profile') ? 'profile' : 'title';
+  if(boundary.getAttribute(`data-mosaic-${kind}-divider-available`) === 'false') return html;
+  if(!coverSectionDividerEnabled(settings, kind)) return html;
   boundary.style.setProperty('border-bottom', '0');
   appendCoverDividerLine(boundary, 'bottom', settings, tonePalette(settings).divider);
   return template.innerHTML;
@@ -2513,12 +2894,17 @@ function addCoverCardGapAfterIntro(html, settings, standaloneTopProfile = false)
     coverCardGap:extra,
     standaloneTopProfile
   });
-  if(adjustedMargin === bottomMargin && !flattenProfile) return html;
+  const profileDivider = profileBoundary && !standaloneTopProfile && adjustedMargin > 0
+    && coverSectionDividerEnabled(settings, 'profile');
+  if(adjustedMargin === bottomMargin && !flattenProfile && !profileDivider) return html;
   boundary.style.setProperty('margin-bottom', `${adjustedMargin}px`);
   if(flattenProfile){
     boundary.style.setProperty('border-bottom', '0');
     boundary.style.setProperty('border-bottom-left-radius', '0');
     boundary.style.setProperty('border-bottom-right-radius', '0');
+  }
+  if(profileDivider && !hasCoverEdgeLine(boundary, 'bottom')){
+    appendCoverDividerLine(boundary, 'bottom', settings, tonePalette(settings).divider);
   }
   // 프로필은 이미 독립 카드의 하단선과 모서리를 가진다. 표제·이미지가 마지막이면
   // 벌어진 간격 위에서 카드가 열린 채 끝나지 않도록 하단 경계를 마무리한다.
@@ -2586,21 +2972,25 @@ function applyUnifiedCardLayout(html, settings){
   const introBoundary = introCandidates.length
     ? introCandidates[introCandidates.length - 1]
     : null;
-  const hasUnifiedTitle = introCandidates.some(section => section.hasAttribute('data-mosaic-title'));
+  const unifiedTitle = introCandidates.find(section => section.hasAttribute('data-mosaic-title')) || null;
+  const hasUnifiedTitle = Boolean(unifiedTitle);
+  const titleHasPhotoProfile = Boolean(unifiedTitle?.nextElementSibling
+    && resolveCoverProfileBoundary(unifiedTitle, unifiedTitle.nextElementSibling, settings).titleDividerUnavailable);
   const imageTitleTouchesBody = firstBodyIndex > 0
     && sections[firstBodyIndex - 1] === introBoundary
     && introBoundary.hasAttribute('data-mosaic-image-background')
     // 이어보기 사진 표제는 양수 간격도 본문 안쪽 패딩이다. 실제 바깥 틈은 없다.
     // 사진 프로필의 기존 간격·접기 배치는 별도 하단 경계 정책을 그대로 따른다.
     && (introBoundary.hasAttribute('data-mosaic-title') || coverCardGapPx(settings) === 0);
-  const showIntroBoundary = hasUnifiedTitle && !MosaicState.settingFlagOn(settings.titleMinimal)
+  // 접기 본문의 여백은 기존 표제 기준을 유지한다. 선의 표시 여부와 분리한다.
+  const introDividerSpacing = hasUnifiedTitle
+    && (titleHasPhotoProfile || coverSectionDividerEnabled(settings, 'title'))
     && !imageTitleTouchesBody;
   sections.forEach((section, index) => {
     const first = index === 0;
     const last = index === sections.length - 1;
     const bodyCard = section.hasAttribute('data-mosaic-card-index');
     const previousSection = index > 0 ? sections[index - 1] : null;
-    const nextSection = index < sections.length - 1 ? sections[index + 1] : null;
     const previousBodyCard = !!(previousSection && previousSection.hasAttribute('data-mosaic-card-index'));
     const foldedCard = bodyCard && section.tagName === 'DETAILS';
     const previousFoldedCard = previousBodyCard && previousSection.tagName === 'DETAILS';
@@ -2647,9 +3037,14 @@ function applyUnifiedCardLayout(html, settings){
       if(first) section.style.setProperty('border-top', `1px solid ${borderColor}`);
       if(last) section.style.setProperty('border-bottom', `1px solid ${borderColor}`);
     }
-    // 일반 표제는 표지 묶음의 마지막 요소 아래 선으로 본문과 구분한다.
-    // 표제 미니멀을 켜면 그 선도 함께 없애 표지와 본문을 여백만으로 잇는다.
-    if(showIntroBoundary && section === introBoundary){
+    // 이어보기에서도 각 영역의 아래 선은 그 영역의 기본·미니멀 설정을 따른다.
+    const introKind = section.hasAttribute('data-mosaic-profile') ? 'profile'
+      : section.hasAttribute('data-mosaic-title') ? 'title' : null;
+    const showSectionDivider = introKind && index < firstBodyIndex
+      && !(introKind === 'profile' && section.dataset.mosaicProfileDividerAvailable === 'false')
+      && coverSectionDividerEnabled(settings, introKind)
+      && !(section === introBoundary && imageTitleTouchesBody);
+    if(showSectionDivider){
       // 일반 보기의 표지·첫 카드 연결선과 같은 내부 구분선 색을 사용한다.
       const length = coverDividerLengthPercent(settings);
       if(length === 100) section.style.setProperty('border-bottom', `1px solid ${pal.divider}`);
@@ -2676,7 +3071,7 @@ function applyUnifiedCardLayout(html, settings){
     // 제목 높이를 직접 조절한 카드에서는 이어보기의 여백 정리가 제목 패딩을 지우지 않는다.
     if(edge === 'top' && wrapper.hasAttribute('data-mosaic-card-title') && cardTitlePaddingPx(settings) !== 26) return;
     wrapper.style.setProperty(`padding-${edge}`, edge === 'top' && !wrapper.hasAttribute('data-mosaic-card-title')
-      ? `${cardBodyTopSpacePx(settings)}px`
+      ? `${Math.max(0, cardBodyTopSpacePx(settings))}px`
       : edge === 'bottom' ? `${hasFooter ? 0 : Math.max(0, cardBodyBottomSpacePx(settings))}px` : '0');
     let content = edge === 'top' ? wrapper.firstElementChild : wrapper.lastElementChild;
     if(wrapper.hasAttribute('data-mosaic-card-title')) return;
@@ -2697,7 +3092,7 @@ function applyUnifiedCardLayout(html, settings){
       previousKind:sectionKind(previous), nextKind:sectionKind(sections[index + 1]),
       cardGap:cardGapPx(settings),
       unifiedBottomSpace:unifiedBottomSpacePx(settings),
-      introDivider:showIntroBoundary && previous === introBoundary,
+      introDivider:introDividerSpacing && previous === introBoundary,
       afterImageWithoutTitle:!hasUnifiedTitle && !!(previous && previous.hasAttribute('data-mosaic-cover-image')),
       afterImageBackedTitle:!!(previous && previous.hasAttribute('data-mosaic-title') && previous.hasAttribute('data-mosaic-image-background')),
       introGap:index === firstBodyIndex && introBoundary ? coverCardGapPx(settings) : 0
@@ -2713,20 +3108,26 @@ function applyUnifiedCardLayout(html, settings){
 // 미리보기의 카드-입력창 연결과 반응형 보정에만 쓰는 data-mosaic-* 표식은
 // 아카라이브 게시글이나 개별 복사본에는 필요 없다. 미리보기 원본에는 보존하고,
 // 실제 배포 HTML을 만들 때만 제거해 편집기 내부 상태가 출력물에 새지 않게 한다.
+let lastStrippedOutput = null;
+
 function stripEditorOutputMetadata(html){
+  const source = String(html || '');
+  if(lastStrippedOutput?.source === source) return lastStrippedOutput.output;
   const template = document.createElement('template');
-  template.innerHTML = String(html || '');
+  template.innerHTML = source;
   normalizeLegacyPhotoBackgrounds(template.content);
   template.content.querySelectorAll('*').forEach(element => {
     Array.from(element.attributes).forEach(attribute => {
       if(attribute.name.startsWith('data-mosaic-')) element.removeAttribute(attribute.name);
     });
-    if(element.style){
+    if(/--mosaic-profile-(?:top|bottom)-radius\s*:/.test(element.getAttribute('style') || '')){
       element.style.removeProperty('--mosaic-profile-top-radius');
       element.style.removeProperty('--mosaic-profile-bottom-radius');
     }
   });
-  return template.innerHTML;
+  const output = template.innerHTML;
+  lastStrippedOutput = source.length + output.length <= 6000000 ? {source, output} : null;
+  return output;
 }
 
 function shouldRemoveImageTitleBodySeam({imageBackedTitle, nextExists, gap}){
@@ -2896,15 +3297,21 @@ function resolveCoverProfileBoundary(first, second, settings){
     + Math.max(0, Number.parseFloat(second.style.marginTop) || 0);
   // 이어보기의 본문 안쪽 패딩은 사진 아래의 바깥 틈이 아니다. 프로필 끝까지
   // 사진인 면이 실제로 붙으면 선만 지우고, 사진끼리의 접합선은 그대로 둔다.
-  const removePhotoProfileSeam = first.hasAttribute('data-mosaic-photo-profile')
+  const seamlessPhotoProfile = first.hasAttribute('data-mosaic-photo-profile')
     && (nextIsBody || second.hasAttribute('data-mosaic-title') || isProfile(second))
-    && !isPhotoCover(second) && !second.hasAttribute('data-mosaic-photo-profile') && marginGap === 0
+    && !isPhotoCover(second) && !second.hasAttribute('data-mosaic-photo-profile') && marginGap === 0;
+  // 단색 표제 바로 아래까지 프로필 사진이 차면 선과 표제 구분선 조작을 생략한다.
+  const titleBeforePhotoProfile = first.hasAttribute('data-mosaic-title')
+    && second.hasAttribute('data-mosaic-photo-profile-top') && marginGap === 0;
+  const removePhotoProfileSeam = seamlessPhotoProfile
     && (hasCoverEdgeLine(first, 'bottom') || hasCoverEdgeLine(second, 'top')
       || hasCoverEdgeLine(second.querySelector(':scope > summary, :scope > [data-mosaic-card-title="true"]'), 'top'));
   return {
     photo:joinPhoto ? (profileFirst ? second : first) : null,
     photoEdge:profileFirst ? 'top' : 'bottom',
     removePhotoProfileSeam,
+    titleDividerUnavailable:titleBeforePhotoProfile,
+    profileDividerUnavailable:isProfile(first) && (seamlessPhotoProfile || joinPhoto),
     removeImageSeam:shouldRemoveImageTitleBodySeam({
       imageBackedTitle:first.hasAttribute('data-mosaic-title') && first.hasAttribute('data-mosaic-image-background'),
       nextExists:true, gap:marginGap
@@ -2918,6 +3325,12 @@ function transparentOutput(html, settings){
   const template = document.createElement('template');
   template.innerHTML = html;
   template.content.querySelectorAll('*').forEach(el => {
+    // 본문 HR은 투명 테마에서도 원래 팔레트·농도를 쓴다. 다른 장식선과 분리한다.
+    if(el.closest('[data-mosaic-separator="hr"]')){
+      lockArcaStyleProperty(el.style, 'background-color', el.style.backgroundColor || 'transparent');
+      lockArcaStyleProperty(el.style, 'border-top-color', el.style.borderTopColor);
+      return;
+    }
     // 투명 테마의 일반 배경은 비우되, 포트레이트 사진 사이 틈만 외곽선과
     // 같은 반투명 구조색으로 남긴다. 이 처리가 없으면 틈이 다시 흰색으로 보인다.
     if(el.hasAttribute('data-mosaic-photo-gap')){
@@ -2956,7 +3369,9 @@ function transparentOutput(html, settings){
       style.removeProperty('-webkit-text-fill-color');
       el.removeAttribute('color');
     }
-    style.setProperty('background-color', thinRule ? 'rgba(128,128,128,.22)' : 'transparent', 'important');
+    const background = el.hasAttribute('data-mosaic-credit-divider-before')
+      ? style.backgroundColor : thinRule ? 'rgba(128,128,128,.22)' : 'transparent';
+    style.setProperty('background-color', background, 'important');
     // URL 이미지는 보존하고 색상 장식만 무채색으로 바꾼다.
     if(image && !image.includes('url(')){
       const lineImage = thinRule || /(?:^|\s)(?:0?\.5|1|2)px$/.test(style.backgroundSize);
@@ -2970,35 +3385,24 @@ function transparentOutput(html, settings){
     if(style.boxShadow) style.setProperty('box-shadow', 'none', 'important');
     if(style.textShadow) style.setProperty('text-shadow', 'none', 'important');
   });
-  // 투명 구분선도 게시판의 본문(p) 라이트/다크 규칙을 받는다.
-  // 색상을 고정하지 않고 실선은 currentColor, 장식은 기본 글자색을 사용한다.
+  // 본문(p)으로 바꾸는 기존 배치는 유지한다. HR만 원래 색·농도를 보존하고,
+  // HR2·HR3은 게시판 글자색을 따르는 기존 규칙을 유지한다.
   template.content.querySelectorAll('[data-mosaic-separator="hr"], [data-mosaic-separator="hr2"], [data-mosaic-separator="hr3"]').forEach(separator => {
     const paragraph = document.createElement('p');
     Array.from(separator.attributes).forEach(attribute => paragraph.setAttribute(attribute.name, attribute.value));
     paragraph.innerHTML = separator.innerHTML;
-    paragraph.style.removeProperty('color');
-    paragraph.style.removeProperty('-webkit-text-fill-color');
     const type = separator.dataset.mosaicSeparator;
-    const chosenOpacity = settings[type === 'hr' ? 'hrOpacity' : type === 'hr2' ? 'hr2Opacity' : 'hr3Opacity'];
-    paragraph.style.setProperty('opacity', String(advancedTransparentOpacity(chosenOpacity, type === 'hr3' ? .32 : .22)));
-    if(type === 'hr'){
-      if(paragraph.dataset.mosaicHrShape === 'star'){
-        paragraph.style.setProperty('background-color', 'transparent', 'important');
-        [paragraph.firstElementChild, paragraph.lastElementChild].forEach(rule => {
-          if(rule) rule.style.setProperty('border-top-color', 'currentColor', 'important');
-        });
-      }else if(paragraph.style.borderTopStyle && paragraph.style.borderTopStyle !== 'none'){
-        paragraph.style.setProperty('border-top-color', 'currentColor', 'important');
-        paragraph.style.setProperty('background-color', 'transparent', 'important');
-      }else{
-        paragraph.style.setProperty('background-color', 'currentColor', 'important');
-      }
+    if(type !== 'hr'){
+      paragraph.style.removeProperty('color');
+      paragraph.style.removeProperty('-webkit-text-fill-color');
+      const chosenOpacity = settings[type === 'hr2' ? 'hr2Opacity' : 'hr3Opacity'];
+      paragraph.style.setProperty('opacity', String(advancedTransparentOpacity(chosenOpacity, type === 'hr3' ? .32 : .22)));
     }
     separator.replaceWith(paragraph);
   });
   // 투명 테마에서도 옵션 6의 말풍선 형태는 약한 무채색 면으로 구분한다.
   template.content.querySelectorAll('p[data-mosaic-dialogue-side]').forEach(dialogue => {
-    if(dialogue.style.width === 'fit-content'){
+    if(dialogue.style.width === 'fit-content' && !dialogue.hasAttribute('data-mosaic-dialogue-secondary')){
       dialogue.style.setProperty('background-color', 'rgba(128,128,128,.10)', 'important');
     }
   });
@@ -3024,14 +3428,13 @@ function specialThemeOutput(html, mode, settings){
     style.setProperty('box-shadow', 'none', 'important');
     style.setProperty('text-shadow', 'none', 'important');
     // 메신저 말풍선은 카드 외곽 모양과 별개로 양쪽 화자의 둥근 모서리를 유지한다.
-    const messengerBubble = el.matches('p[data-mosaic-dialogue-side]') && style.width === 'fit-content';
+    const messengerBubble = el.matches('p[data-mosaic-dialogue-side]:not([data-mosaic-dialogue-secondary])') && style.width === 'fit-content';
     if(!messengerBubble) style.setProperty('border-radius', '0', 'important');
 
   });
   if(mode === 'document'){
     const palette = tonePalette(settings);
-    // 카드 외곽선과 별개로, 일반 표제의 본문 연결선은 보존한다.
-    const title = template.content.querySelector('[data-mosaic-title]');
+    // 카드 외곽선과 별개로, 표제·프로필의 연결선은 각 영역의 표현 설정을 따른다.
     template.content.querySelectorAll('[data-mosaic-card-index], [data-mosaic-profile], [data-mosaic-credit]').forEach(el => {
       // 각진 테마도 외곽선 토글이 켜져 있으면 프로필의 바깥선을 보존한다.
       if(!el.style.backgroundImage.includes('url(')) el.style.setProperty('background-image', 'none', 'important');
@@ -3042,9 +3445,11 @@ function specialThemeOutput(html, mode, settings){
         : safeHexColor(settings.bgColor, '#faf9f5'), 'important');
     });
     template.content.querySelectorAll('summary, [data-mosaic-fold-body]').forEach(el => {
+      if(el.closest('[data-mosaic-comment-index]')) return;
       el.style.setProperty('background-color', safeHexColor(settings.bgColor, '#faf9f5'), 'important');
     });
     template.content.querySelectorAll('summary').forEach(el => {
+      if(el.closest('[data-mosaic-comment-index]')) return;
       const card = el.closest('[data-mosaic-card-index]');
       const centeredBodyTitle = card?.getAttribute('data-mosaic-body-center') === 'true'
         && el.parentElement !== card;
@@ -3067,41 +3472,40 @@ function specialThemeOutput(html, mode, settings){
     template.content.querySelectorAll('[data-mosaic-quote]').forEach(el => {
       el.style.setProperty('background-color', palette.boxBg, 'important');
     });
-    // 각진 카드의 표지선은 개별/이어보기 모두 실제 선 요소로 그린다.
-    // 배경 이미지와 border는 각진 테마의 장식 정리에서 제거되므로 여기서 최종 경계를 정한다.
-    if(title && !MosaicState.settingFlagOn(settings.titleMinimal)){
-      const sections = Array.from(template.content.children);
-      const titleIndex = sections.indexOf(title);
-      const firstBodyIndex = sections.findIndex(section =>
-        section.hasAttribute('data-mosaic-card-index') || section.hasAttribute('data-mosaic-comment-index')
-      );
-      const imageTitleTouchesBody = firstBodyIndex === titleIndex + 1
-        && title.hasAttribute('data-mosaic-image-background')
-        && sections[firstBodyIndex].hasAttribute('data-mosaic-card-index')
-        && (Math.max(0, Number.parseFloat(title.style.marginBottom) || 0)
-          + Math.max(0, Number.parseFloat(sections[firstBodyIndex].style.marginTop) || 0)) === 0;
-      if(firstBodyIndex > titleIndex && !imageTitleTouchesBody){
-        const firstBody = sections[firstBodyIndex];
-        const attachedProfile = sections.slice(titleIndex + 1, firstBodyIndex)
-          .filter(section => section.hasAttribute('data-mosaic-profile')).pop();
-        const unified = firstBody.hasAttribute('data-mosaic-unified-item');
-        const commentFirst = firstBody.hasAttribute('data-mosaic-comment-index');
-        const boundary = unified || commentFirst
-          ? (attachedProfile || title)
-          : (attachedProfile || firstBody);
-        const edge = unified || commentFirst ? 'bottom' : 'top';
-        boundary.style.setProperty(`border-${edge}`, '0', 'important');
-        if(boundary.style.backgroundImage.includes('linear-gradient') && !boundary.style.backgroundImage.includes('url(')){
-          boundary.style.setProperty('background-image', 'none', 'important');
-        }
-        // 닫힌 details는 summary 이외의 자식을 숨긴다. 표지선을 details에
-        // 덧붙이면 미니멀 해제 후에도 선이 보이지 않으므로 항상 보이는 제목에 둔다.
-        const lineHost = edge === 'top' && boundary === firstBody && firstBody.tagName === 'DETAILS'
-          ? (firstBody.querySelector(':scope > summary') || firstBody)
-          : boundary;
-        appendCoverDividerLine(lineHost, edge, settings, palette.divider);
-      }
-    }
+    // 각진 테마가 지운 배경 구분선을 복원한다. 다음 영역의 위쪽에 그리는
+    // 개별 보기와 현재 영역 아래에 그리는 이어보기가 같은 판정을 공유한다.
+    const sections = Array.from(template.content.children);
+    const firstBodyIndex = sections.findIndex(section =>
+      section.hasAttribute('data-mosaic-card-index') || section.hasAttribute('data-mosaic-comment-index')
+    );
+    sections.slice(0, Math.max(0, firstBodyIndex)).forEach((section, index) => {
+      const kind = section.hasAttribute('data-mosaic-profile') ? 'profile'
+        : section.hasAttribute('data-mosaic-title') ? 'title' : null;
+      if(!kind || !coverSectionDividerEnabled(settings, kind)) return;
+      if(kind === 'profile' && section.dataset.mosaicProfileDividerAvailable === 'false') return;
+      const next = sections[index + 1];
+      if(!next) return;
+      const nextIsBody = next.hasAttribute('data-mosaic-card-index');
+      const marginGap = Math.max(0, Number.parseFloat(section.style.marginBottom) || 0)
+        + Math.max(0, Number.parseFloat(next.style.marginTop) || 0);
+      const imageTitleTouchesBody = nextIsBody && section.hasAttribute('data-mosaic-image-background')
+        && marginGap === 0;
+      if(imageTitleTouchesBody) return;
+      const below = next.hasAttribute('data-mosaic-unified-item')
+        || next.hasAttribute('data-mosaic-comment-index')
+        || marginGap > 0
+        || hasCoverEdgeLine(section, 'bottom')
+        || (!nextIsBody && !next.hasAttribute('data-mosaic-profile'));
+      const boundary = below ? section : next;
+      const edge = below ? 'bottom' : 'top';
+      boundary.style.setProperty(`border-${edge}`, '0', 'important');
+      removeCoverEdgeBackgroundLine(boundary, edge);
+      // 닫힌 details에서도 보이도록 구분선은 항상 표시되는 제목에 둔다.
+      const lineHost = edge === 'top' && nextIsBody && boundary.tagName === 'DETAILS'
+        ? (boundary.querySelector(':scope > summary') || boundary) : boundary;
+      removeCoverEdgeBackgroundLine(lineHost, edge);
+      appendCoverDividerLine(lineHost, edge, settings, palette.divider);
+    });
   }
   return template.innerHTML;
 }
@@ -3160,9 +3564,17 @@ function finalizeCoverProfileBoundaries(html, settings){
   const finalSections = Array.from(template.content.children).filter(section =>
     !section.hidden && section.getAttribute('aria-hidden') !== 'true'
   );
-  boundaries.forEach(({ removeImageSeam, removePhotoProfileSeam }, index) => {
-    if(!removeImageSeam && !removePhotoProfileSeam) return;
+  boundaries.forEach(({ removeImageSeam, removePhotoProfileSeam, profileDividerUnavailable, titleDividerUnavailable }, index) => {
     const upper = finalSections[index], lower = finalSections[index + 1];
+    if(profileDividerUnavailable) upper.setAttribute('data-mosaic-profile-divider-available', 'false');
+    if(titleDividerUnavailable){
+      upper.setAttribute('data-mosaic-title-divider-available', 'false');
+      // 생략된 선을 위한 여백 축소는 적용하지 않는다. 사진 배경 표제의 높이는 그대로 둔다.
+      if(!upper.hasAttribute('data-mosaic-image-background')){
+        upper.style.setProperty('padding-bottom', `${titleBottomPaddingPx(false, false, spacingMult(settings), coverVerticalSpacePx(settings))}px`);
+      }
+    }
+    if(!removeImageSeam && !removePhotoProfileSeam && !titleDividerUnavailable) return;
     clearCoverEdge(upper, 'bottom');
     if(removeImageSeam) upper.style.setProperty('background-clip', 'border-box', 'important');
     clearCoverEdge(lower, 'top');
@@ -3290,13 +3702,16 @@ function buildCardUncached(settings, sourceCards){
         cardList.length ? cardList[0].sourceIndex : Number.POSITIVE_INFINITY,
         visibleComments.length ? visibleComments[0].sourceIndex : Number.POSITIVE_INFINITY
       );
+  // 코멘트는 카드 밖의 별도 영역이다. 개별 배치에서 코멘트가 본문보다 먼저
+  // 출력되면 표제 카드를 여기서 닫고, 이어보기의 표제·본문 연결은 유지한다.
+  if(hasTitle && !hasAttachedProfile && (cardList.length === 0
+    || (!unifiedLayout && cardList[0].sourceIndex !== firstBodySourceIndex))){
+    titleBand = buildTitleBlock(settings, hasImg, joinTopProfile && !hasImg, false, true);
+  }
 
   const foldDividerMinimal = MosaicState.settingFlagOn(settings.foldDividerMinimal);
   const cardInlinePadding = cardInlinePaddingCss(settings);
-  const titledBodyTopPadding = foldDividerMinimal
-    ? cardBodyTopPaddingCss(12, 2.5, 16, settings)
-    : cardBodyTopPaddingCss(20, 4, 24, settings);
-  const plainBodyTopPadding = cardBodyTopPaddingCss(20, 4, 26, settings);
+  const bodyTopPadding = cardBodyTopPaddingCss(settings);
   const cardGap = cardGapPx(settings);
   const coverCardGap = coverCardGapPx(settings);
   const imageTitleTouchesBody = hasTitle && !hasAttachedProfile
@@ -3328,9 +3743,9 @@ function buildCardUncached(settings, sourceCards){
       cardBodyCenter: card.bodyCenter === true,
       bodyFoldTitleCenter: card.bodyCenter === true || settings.bodyFoldTitleCenter
     });
-    const bodyHTML = assembleBody(card.lines, bodySettings);
+    const bodyHTML = assembleBody(card.lines, bodySettings, true);
     const footer = isLast ? buildFooter(settings) : '';
-    const cardBodyBottomPadding = cardBodyBottomPaddingCss(settings, Boolean(footer));
+    const cardBodyBottomPadding = cardBodyBottomPaddingCss(settings, !!footer);
     const marginCss = isFirst ? '0 auto' : `${cardGap}px auto 0 auto`;
     // 연결된 첫 카드는 위 모서리를 각지게 해서 이미지와 하나의 틀처럼 이어지게 함
     const cardRadius = cardCornerRadiusPx(settings);
@@ -3339,8 +3754,9 @@ function buildCardUncached(settings, sourceCards){
     const radius = `${topRadius}px ${topRadius}px ${bottomRadius}px ${bottomRadius}px`;
     const W = parseInt(settings.cardWidth) || 750;
     // 대표 이미지나 사진 배경 표제가 본문에 바로 붙으면 접합선 없이 한 면으로 잇는다.
-    const noTopLine = connected && ((hasTitle && settings.titleMinimal)
-      || (hasImg && !hasTitle) || imageTitleTouchesBody);
+    const noTopLine = connected && (hasAttachedProfile
+      ? !coverSectionDividerEnabled(settings, 'profile')
+      : !hasTitle || !coverSectionDividerEnabled(settings, 'title') || imageTitleTouchesBody);
     const showOuterBorder = settings.cardBorderOn !== false;
     // 표제 밴드와 본문 카드가 하나의 카드처럼 보이도록 외곽선은
     // 모두 표제·이미지에 쓰는 옅은 보조색 외곽선으로 통일한다.
@@ -3350,14 +3766,14 @@ function buildCardUncached(settings, sourceCards){
       if(joinedAbove || noTopLine){
         borderCss = `border-left:1px solid ${shellOuterColor}; border-right:1px solid ${shellOuterColor}; border-bottom:1px solid ${shellOuterColor};`;
       }else if(connected){
-        borderCss = `border-left:1px solid ${shellOuterColor}; border-right:1px solid ${shellOuterColor}; border-bottom:1px solid ${shellOuterColor}; ${coverDividerTopCss(settings, pal.divider)}`;
+        borderCss = `border-left:1px solid ${shellOuterColor}; border-right:1px solid ${shellOuterColor}; border-bottom:1px solid ${shellOuterColor}; ${coverDividerCss(settings, pal.divider)}`;
       }else{
         borderCss = `border:1px solid ${shellOuterColor};`;
       }
       if(joinedBelow) borderCss += ' border-bottom:0;';
     } else if(connected && !noTopLine){
       // 이미지·표제와 카드 사이의 선은 외곽선이 아니라 내부 경계이므로 유지한다.
-      borderCss = coverDividerTopCss(settings, pal.divider);
+      borderCss = coverDividerCss(settings, pal.divider);
     }
     const shellStyle = `width:100%; max-width:${W}px; box-sizing:border-box; margin:${marginCss}; ${borderCss} border-radius:${radius}; background-color:${pal.cardBg}; padding:0; overflow:hidden; overflow-wrap:anywhere; word-break:break-word;`;
     // 테마 후처리에서 본문 안쪽 제목만 정렬한다. 이 편집 메타데이터는 출력 시 제거한다.
@@ -3387,7 +3803,7 @@ function buildCardUncached(settings, sourceCards){
         ? ''
         : `<span data-mosaic-generated="true" style="flex:0 0 auto; color:${foldOrnamentColor}; opacity:${cardOrnamentOpacity}; font-size:12px; line-height:1;">✦</span>`;
       const foldBodyBorder = foldDividerStyle(foldDividerMinimal, pal, settings);
-      const foldBodyPadding = `${titledBodyTopPadding} ${cardInlinePadding} ${cardBodyBottomPadding}`;
+      const foldBodyPadding = `${bodyTopPadding} ${cardInlinePadding} ${cardBodyBottomPadding}`;
       return `<details data-mosaic-card-index="${card.sourceIndex}"${bodyCenterAttr} style="${shellStyle}"><summary data-mosaic-fold-title="true" style="box-sizing:border-box; width:100%; height:auto; min-height:0; margin:0; cursor:pointer; display:flex; align-items:center; justify-content:center; column-gap:14px; list-style:none; padding:${cardTitlePaddingPx(settings)}px ${cardInlinePadding}; text-align:center; font-size:${settings.foldTitleSize}px; font-weight:${settings.foldTitleBold ? 700 : 500}; color:${pal.heading[2]}; line-height:1.35; letter-spacing:-0.2px; font-family:${fontStack(settings.narrFont)};">${foldLeftOrnament}${foldTitleHTML}${foldRightOrnament}</summary>
   <div data-mosaic-fold-body="true" style="${foldBodyBorder} padding:${foldBodyPadding};">
 ${bodyHTML}${footer}  </div>
@@ -3404,7 +3820,7 @@ ${bodyHTML}${footer}  </div>
         ? ''
         : `<span data-mosaic-generated="true" style="flex:0 0 auto; color:${pal.ornament}; opacity:${cardOrnamentOpacity}; font-size:12px; line-height:1;">✦</span>`;
       const cardBodyBorder = foldDividerStyle(foldDividerMinimal, pal, settings);
-      const cardBodyPadding = `${titledBodyTopPadding} ${cardInlinePadding} ${cardBodyBottomPadding}`;
+      const cardBodyPadding = `${bodyTopPadding} ${cardInlinePadding} ${cardBodyBottomPadding}`;
       return `<div data-mosaic-card-index="${card.sourceIndex}"${bodyCenterAttr} style="${shellStyle}">
   <div data-mosaic-card-title="true" style="display:flex; align-items:center; justify-content:center; column-gap:14px; padding:${cardTitlePaddingPx(settings)}px ${cardInlinePadding}; text-align:center; font-size:${settings.foldTitleSize}px; font-weight:${settings.foldTitleBold ? 700 : 500}; color:${pal.heading[2]}; line-height:1.35; letter-spacing:-0.2px; font-family:${fontStack(settings.narrFont)};">${cardLeftOrnament}${cardTitleHTML}${cardRightOrnament}</div>
   <div style="box-sizing:border-box; ${cardBodyBorder} padding:${cardBodyPadding};">
@@ -3412,7 +3828,7 @@ ${bodyHTML}${footer}  </div>
 </div>`;
     }
     return `<div data-mosaic-card-index="${card.sourceIndex}"${bodyCenterAttr} style="${shellStyle}">
-  <div style="box-sizing:border-box; padding:${plainBodyTopPadding} ${cardInlinePadding} ${cardBodyBottomPadding};">
+  <div style="box-sizing:border-box; padding:${bodyTopPadding} ${cardInlinePadding} ${cardBodyBottomPadding};">
 ${bodyHTML}${footer}  </div>
 </div>`;
   });
@@ -3499,12 +3915,14 @@ function cachedParagraph(cache, line, settings, options){
 }
 
 return Object.freeze({
-...Object.freeze({assembleBody,
+assembleBody,
 bodyRenderGroups,
+paragraphPairSettings,
 buildCard,
 buildParagraph,
 combineSoftBreakPair,
 commentParagraphEntries,
+commentTextProjection,
 expandDialogueLinesForOutput,
 findChar,
 formatStatusContent,
@@ -3515,7 +3933,7 @@ parseBodyImageLine,
 repairLegacyPhotoBackgrounds,
 splitDialogueLineForOutput,
 statusLineContent,
-stripEditorOutputMetadata}),
+stripEditorOutputMetadata,
 fontStack,
 parseOutputBodyImage,
 rememberProfileImageSize,

@@ -5,13 +5,23 @@ globalThis.MosaicState = (() => {
 'use strict';
 // 조각로그 v1.9.0 상태 스키마.
 // 필드 이름·기본값·수집 규칙을 한곳에 두어 저장, 복원, 히스토리가 같은 계약을 사용한다.
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 
 // 여러 런타임 모듈이 함께 쓰는 값 정규화는 가장 먼저 로드되는 상태 계층이 소유한다.
 // UI에 두면 parser/renderer/storage가 화면 모듈의 전역 함수에 역으로 의존하게 된다.
 function normalizeProtocolRelativeUrl(value){
   const url = String(value || '').trim();
   return url.startsWith('//') ? 'https:' + url : url;
+}
+
+// 폐기한 기본 표지 주소만 복원에서 제외한다. 사용자가 넣은 이미지와 다른 작업 필드는 보존한다.
+function normalizeRetiredCoverImageFields(fields){
+  let url;
+  try { url = new URL(normalizeProtocolRelativeUrl(fields.imgUrl)); }
+  catch(error){ return fields; }
+  if(!['http:', 'https:'].includes(url.protocol)
+    || url.host !== 'mosaic-log.github.io' || url.pathname !== '/Top_image.png') return fields;
+  return { ...fields, imgUrl:'', imgOn:false, titleImageBackgroundOn:false };
 }
 
 function normalizeHex(raw){
@@ -92,14 +102,14 @@ const extraProfileFields = slot => {
   return ['Role','Image','Scale','X','Y','Name','Desc','Tags'].map(field => prefix + field);
 };
 
-const WORK_FIELDS = ['logNumberUrl','logTitleUrl','subCharUrl','subUserUrl','logSubtitleUrl','imgUrl','imgHeight','xpos','ypos','charName','userName','extraChars','footerAuthor','creditItems','creditPlacement','logNumber','logTitle','subChar','subUser','subtitleCoupleSeparator','logSubtitle','titleTextPosition','profilePlacement','profileTextPosition','profileStyle','profileOrder','profileEntityOrder','profileExtraCount','profileCharRole','profileCharImage','profileCharScale','profileCharX','profileCharY','profileCharName','profileCharDesc','profileCharTags','profileUserRole','profileUserImage','profileUserScale','profileUserX','profileUserY','profileUserName','profileUserDesc','profileUserTags',...EXTRA_PROFILE_SLOTS.flatMap(extraProfileFields),'profileRelationship','profileSituation','nameRules','keywordRules'];
+const WORK_FIELDS = ['logNumberUrl','logTitleUrl','subCharUrl','subUserUrl','logSubtitleUrl','imgUrl','imgHeight','xpos','ypos','charName','userName','extraChars','footerAuthor','creditItems','creditPlacement','logNumber','logTitle','subChar','subUser','subtitleCoupleSeparator','logSubtitle','titleTextPosition','profilePlacement','profileTextPosition','profileStyle','profileOrder','profileEntityOrder','profileExtraCount','profileCharRole','profileCharImage','profileCharScale','profileCharX','profileCharY','profileCharName','profileCharDesc','profileCharTags','profileUserRole','profileUserImage','profileUserScale','profileUserX','profileUserY','profileUserName','profileUserDesc','profileUserTags',...EXTRA_PROFILE_SLOTS.flatMap(extraProfileFields),'profileRelationshipHeading','profileRelationship','profileSituationHeading','profileSituation','nameRules','keywordRules'];
 
 const WORK_FIELD_DEFAULTS = Object.freeze({
   logNumberUrl:'', logTitleUrl:'', subCharUrl:'', subUserUrl:'', logSubtitleUrl:'',
   imgUrl:'', imgHeight:'300', xpos:'50', ypos:'0',
   charName:'', userName:'', extraChars:'[]', footerAuthor:'', creditItems:'[]', creditPlacement:'bottom',
   logNumber:'', logTitle:'', subChar:'', subUser:'', subtitleCoupleSeparator:'×', logSubtitle:'', titleTextPosition:'center',
-  profilePlacement:'below', profileTextPosition:'center', profileStyle:'compact', profileOrder:'bot-user', profileEntityOrder:'["bot","user"]', profileExtraCount:'0', profileCharRole:'BOT', profileCharImage:'', profileCharScale:'100', profileCharX:'50', profileCharY:'50', profileCharName:'', profileCharDesc:'', profileCharTags:'', profileUserRole:'USER', profileUserImage:'', profileUserScale:'100', profileUserX:'50', profileUserY:'50', profileUserName:'', profileUserDesc:'', profileUserTags:'', profileRelationship:'', profileSituation:'',
+  profilePlacement:'below', profileTextPosition:'center', profileStyle:'compact', profileOrder:'bot-user', profileEntityOrder:'["bot","user"]', profileExtraCount:'0', profileCharRole:'BOT', profileCharImage:'', profileCharScale:'100', profileCharX:'50', profileCharY:'50', profileCharName:'', profileCharDesc:'', profileCharTags:'', profileUserRole:'USER', profileUserImage:'', profileUserScale:'100', profileUserX:'50', profileUserY:'50', profileUserName:'', profileUserDesc:'', profileUserTags:'', profileRelationshipHeading:'RELATIONSHIP', profileRelationship:'', profileSituationHeading:'SITUATION', profileSituation:'',
   ...Object.fromEntries(EXTRA_PROFILE_SLOTS.flatMap(slot => {
     const prefix = extraProfilePrefix(slot);
     return [['Role','CHAR'],['Image',''],['Scale','100'],['X','50'],['Y','50'],['Name',''],['Desc',''],['Tags','']].map(([field,value]) => [prefix + field,value]);
@@ -108,10 +118,10 @@ const WORK_FIELD_DEFAULTS = Object.freeze({
 });
 
 const WORK_BOOLEAN_DEFAULTS = Object.freeze({
-  logTitleOn:false, titleMinimal:false, titleImageBackgroundOn:false, imgOn:false, profileOn:false, profileMinimal:false,
+  logTitleOn:false, titleMinimal:false, titleImageBackgroundOn:false, imgOn:false, profileOn:false, profileDividerMinimal:false,
   profileCharOn:true, profileUserOn:true, profileImageBackgroundOn:false,
   ...Object.fromEntries(EXTRA_PROFILE_SLOTS.map(slot => [`profileExtra${slot}On`, true])),
-  profileCommonOn:true, footerOn:true, creditOn:false
+  profileRelationshipOn:true, profileSituationOn:true, footerOn:true, creditOn:false
 });
 
 const WORK_BOOLEAN_FIELDS = Object.freeze(Object.keys(WORK_BOOLEAN_DEFAULTS));
@@ -119,21 +129,27 @@ const WORK_BOOLEAN_FIELDS = Object.freeze(Object.keys(WORK_BOOLEAN_DEFAULTS));
 
 
 const DEFAULT_STYLE = Object.freeze({
-  parallelDialogueOn:true, parallelNarrationOn:false,
+  parallelDialogueOn:true, parallelNarrationOn:true, parallelRecognitionMode:'bracket',
   parallelTranslationOrder:'original', parallelTranslationBrackets:'show',
-  textFont: 'pretendard', narrSize: '14', narrLine: '1.7', narrColor: '#555555',
-  dlgStyle: 'softlight', dlgSize: '14', dlgLine: '1.7', paragraphGap: '20', narrDialogueGap: '20', softBreakSpacing: '0',
+  textFont: 'pretendard', narrSize: '14', narrLine: '1.6', narrColor: '#555555',
+  dlgStyle: 'softlight', dlgSize: '14', dlgLine: '1.6', paragraphGap: '20', narrDialogueGap: '20', softBreakSpacing: '0',
   titleSize: '21', titleBold: true, foldTitleSize: '16', foldTitleBold: true, foldTitleDecorationOn: true, foldDividerOn: true, foldTitleAutoNumber: false,
   charColor: '#222222', userColor: '#707070', emphasisColor: '#747474',
   outputTheme: 'solid', transparentTextMode: 'preserve', cardLayout: 'separate', spacingMode: 'normal', cardWidth: '750', cardBorderOn: true, bgColor: '#ffffff',
-  advancedOn:true, hrShape:'solid', hrOpacity:'50', hrLength:'100', hrVerticalSpace:'26', hr2Shape:'star', hr2Opacity:'50', hr2VerticalSpace:'48', hr3Shape:'dots', hr3Opacity:'50', hr3VerticalSpace:'36', gapHeight:'48', coverVerticalSpace:'0',
+  advancedOn:false, hrShape:'solid', hrOpacity:'55', hrLength:'100', hrVerticalSpace:'26', hr2Shape:'star', hr2Opacity:'50', hr2VerticalSpace:'48', hr3Shape:'dots', hr3Opacity:'65', hr3VerticalSpace:'36', gapHeight:'48', coverVerticalSpace:'0',
   profileOuterBackground:'filled', profileItemGap:'0', profileTitleGap:'0', coverCardGap:'0', cardGap:'20', unifiedBottomSpace:'0', creditWidth:'380', creditCardGap:'40', cardInlinePadding:'22', cardBodyTopSpace:'0', cardBodyBottomSpace:'0', headingTopSpace:'0', headingBetweenSpace:'0', headingBottomSpace:'0', cardCornerRadius:'16', cardTitleOrnamentOpacity:'50', foldAutoNumberStyle:'arabic', coverDividerLength:'100', cardTitlePadding:'26', cardDividerLength:'100', creditBorderOn:false, creditTransparentOn:false,
   footerBodyGap:'0',
   narrIndent: false, narrCenter: false, headingCenter: false, dialogueCenter: false, memoCenter: false, quoteCenter: false, bodyFoldTitleCenter: false, commentWidth: 'default', commentAlign: 'left', parallelTranslationLayout: 'auto', charSpeakerOn: false, userSpeakerOn: false
 });
 
+function parallelRecognitionKind(settings = {}){
+  const value = settings.parallelRecognitionMode ?? DEFAULT_STYLE.parallelRecognitionMode;
+  return ['off','bracket','paragraph'].includes(value) ? value : 'off';
+}
+
 const STYLE_FIELDS = Object.freeze(Object.keys(DEFAULT_STYLE));
 const STYLE_SCHEMA = Object.freeze({
+  parallelRecognitionMode:Object.freeze({type:'select',tagName:'SELECT',min:'',max:'',options:['off','bracket','paragraph']}),
   transparentTextMode:Object.freeze({type:"select",tagName:"SELECT",min:"",max:"",options:["preserve","inherit"]}),
   outputTheme:Object.freeze({"type":"select","tagName":"SELECT","min":"","max":"","options":["solid","document","transparent","document-transparent"]}),
   textFont:Object.freeze({"type":"select","tagName":"SELECT","min":"","max":"","options":["pretendard","notoSans","notoSerif"]}),
@@ -183,8 +199,8 @@ const STYLE_SCHEMA = Object.freeze({
   creditWidth:Object.freeze({"type":"range","tagName":"INPUT","min":"200","max":"900","options":[],"detailPreset":true}),
   creditCardGap:Object.freeze({"type":"range","tagName":"INPUT","min":"18","max":"80","options":[],"detailPreset":true}),
   cardInlinePadding:Object.freeze({"type":"range","tagName":"INPUT","min":"0","max":"66","options":[],"detailPreset":true}),
-  cardBodyTopSpace:Object.freeze({"type":"range","tagName":"INPUT","min":"0","max":"40","options":[],"detailPreset":true}),
-  cardBodyBottomSpace:Object.freeze({"type":"range","tagName":"INPUT","min":"-28","max":"40","options":[],"detailPreset":true}),
+  cardBodyTopSpace:Object.freeze({"type":"range","tagName":"INPUT","min":"-44","max":"40","options":[],"detailPreset":true}),
+  cardBodyBottomSpace:Object.freeze({"type":"range","tagName":"INPUT","min":"-44","max":"40","options":[],"detailPreset":true}),
   footerBodyGap:Object.freeze({"type":"range","tagName":"INPUT","min":"-60","max":"80","options":[],"detailPreset":true}),
   headingTopSpace:Object.freeze({"type":"range","tagName":"INPUT","min":"-20","max":"40","options":[],"detailPreset":true}),
   headingBetweenSpace:Object.freeze({"type":"range","tagName":"INPUT","min":"-20","max":"40","options":[],"detailPreset":true}),
@@ -217,6 +233,21 @@ const STYLE_SCHEMA = Object.freeze({
 
 function settingFlagOn(value){
   return value === true || value === 1 || value === '1' || value === 'true' || value === 'on';
+}
+
+// 관계·상황을 나누기 전 자료의 공통 표시값은 새 두 항목이 누락된 경우에만 이어받는다.
+function savedProfileCommonVisibility(fields){
+  const enabled = id => fields[id] !== undefined ? settingFlagOn(fields[id])
+    : fields.profileCommonOn !== undefined ? settingFlagOn(fields.profileCommonOn)
+    : WORK_BOOLEAN_DEFAULTS[id];
+  return {
+    profileRelationshipOn:enabled('profileRelationshipOn'),
+    profileSituationOn:enabled('profileSituationOn')
+  };
+}
+
+function savedProfileDividerMinimal(fields){
+  return settingFlagOn(fields.profileDividerMinimal);
 }
 
 function savedProfileImageBackgroundOn(fields){
@@ -283,6 +314,25 @@ function rebaseParallelExclusions(value,before,after){
   return rebaseTextRangeExclusions(value,before,after,normalizeParallelExclusions);
 }
 
+// iOS 15 Safari에서도 파싱되도록 뒤쪽 조건 검사를 문자 비교로 처리한다.
+// 건너뛴 후보의 닫는 *가 다음 강조의 시작일 수 있으므로 한 글자만 전진한다.
+function emphasisMatches(value, combined = false){
+  const source = String(value);
+  const pattern = combined
+    ? /\*\*\*([^*\n]+?)\*\*\*|\*([^*\n]+?)\*(?!\*)/g
+    : /\*([^*\n]+?)\*(?!\*)/g;
+  const matches = [];
+  let match;
+  while((match = pattern.exec(source)) !== null){
+    if((!combined || match[2] !== undefined) && source[match.index - 1] === '*'){
+      pattern.lastIndex = match.index + 1;
+      continue;
+    }
+    matches.push(match);
+  }
+  return matches;
+}
+
 function rebaseTextRangeExclusions(value,before,after,normalize){
   const items = normalize(value,before);
   if(before === after) return items;
@@ -291,9 +341,10 @@ function rebaseTextRangeExclusions(value,before,after,normalize){
   const formattingProjection = body => {
     const hidden = new Set();
     const mask = (start,end) => {for(let i=start;i<end;i++) hidden.add(i);};
-    for(const [pattern,width] of [[/\*\*\*([^*\n]+?)\*\*\*/g,3],[/\*\*([^*\n]+?)\*\*/g,2],[/__(.+?)__/g,2],[/(?<!\*)\*([^*\n]+?)\*(?!\*)/g,1]]){
+    for(const [pattern,width] of [[/\*\*\*([^*\n]+?)\*\*\*/g,3],[/\*\*([^*\n]+?)\*\*/g,2],[/__(.+?)__/g,2]]){
       let match; while((match = pattern.exec(body)) !== null){ mask(match.index,match.index+width); mask(match.index+match[0].length-width,match.index+match[0].length); }
     }
+    for(const match of emphasisMatches(body)){ mask(match.index,match.index+1); mask(match.index+match[0].length-1,match.index+match[0].length); }
     let match; const center = /^(?:>(?!>)\s*)?\[C\]\s*/gim;
     while((match = center.exec(body)) !== null){ const at = match.index+match[0].indexOf('[C]'); mask(at,match.index+match[0].length); }
     let text = ''; const map = [];
@@ -436,12 +487,14 @@ const KEYWORD_RULE_LIMIT = 20;
 
 const MAX_CARD_CHARS = 500000;
 
+const MAX_WORK_BLOCKS = 200;
+
 const MAX_TOTAL_BODY_CHARS = 2000000;
 
 const MAX_FOLD_TITLE_CHARS = 200;
 
 function sanitizeImportedWork(data){
-  if(!data || !Array.isArray(data.cards) || data.cards.length > 200) return null;
+  if(!data || !Array.isArray(data.cards) || data.cards.length > MAX_WORK_BLOCKS) return null;
   const cards = [];
   let totalBodyChars = 0;
   for(const card of data.cards){
@@ -505,6 +558,7 @@ function sanitizeImportedWork(data){
       ? 8192
       : ((id === 'extraChars' || id === 'creditItems') ? 200000 : 5000);
     if(value.length > limit) return null;
+    if(['profileRelationshipHeading','profileSituationHeading'].includes(id) && value.length > 80) return null;
     fields[id] = value;
   }
   const importedExtraCount = Math.max(0, Math.min(3, Number(fields.profileExtraCount) || 0));
@@ -528,6 +582,9 @@ function sanitizeImportedWork(data){
     }
   });
   if(invalidBoolean) return null;
+  if(source.profileCommonOn !== undefined && typeof source.profileCommonOn !== 'boolean') return null;
+  Object.assign(fields, savedProfileCommonVisibility(source));
+  fields.profileDividerMinimal = savedProfileDividerMinimal(source);
   if(source.profileImageBackgroundOn === undefined){
     for(const legacyId of ['profileCharImageBackgroundOn','profileUserImageBackgroundOn']){
       if(source[legacyId] !== undefined && typeof source[legacyId] !== 'boolean') return null;
@@ -642,9 +699,29 @@ function sanitizeExtraCharList(value){
 // 외부 프리셋 파일의 값을 실제 컨트롤 형식과 범위에 맞는지 확인한다.
 // 알 수 없는 필드는 버리고, 누락된 최신 필드는 기본값으로 채운다.
 // 알려진 필드 하나라도 잘못되면 해당 프리셋을 거부한다.
+function validStoredName(value, limit){
+  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= limit
+    && !/[\u0000-\u001F\u007F]/.test(value);
+}
+
+function validSlotId(id){
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
+
+// 저장된 자료와 외부 JSON이 같은 항목 규칙을 사용한다. ID 생성은 저장 계층이 담당한다.
+function inspectSlotRecord(slot, fallbackTime){
+  if(!slot || !validStoredName(slot.name,100)) return {issue:'name'};
+  let data;
+  try { data = sanitizeImportedWork(slot.data); } catch(error){ data = null; }
+  if(!data) return {issue:'work'};
+  if(slot.id !== undefined && slot.id !== '' && !validSlotId(slot.id)) return {issue:'id'};
+  const savedAt = Number(slot.savedAt);
+  return {value:{id:slot.id || '',name:slot.name.trim(),
+    savedAt:Number.isFinite(savedAt) && savedAt>0 ? savedAt : fallbackTime,data}};
+}
+
 function sanitizeImportedPreset(preset){
-  if(!preset || typeof preset.name !== 'string' || !preset.name.trim() || preset.name.length > 80
-     || /[\u0000-\u001F\u007F]/.test(preset.name)
+  if(!preset || !validStoredName(preset.name, 80)
      || !preset.values || typeof preset.values !== 'object' || Array.isArray(preset.values)) return null;
   const clean = { ...DEFAULT_STYLE };
   // 나레이션·대사 폰트가 따로 저장돼 있으면 나레이션 값을 우선해 전체 폰트로 읽는다.
@@ -703,8 +780,6 @@ function sanitizeImportedPreset(preset){
       const value = String(raw);
       if(el.options.includes(value)){
         clean[id] = value;
-      } else if(id === 'parallelTranslationLayout' && value === 'off'){
-        clean[id] = 'auto';
       } else if(id === 'dlgStyle' && value === 'split'){
         // 저장된 split 표현은 이름 배지 방식으로 읽는다.
         clean[id] = 'badge';
@@ -725,16 +800,19 @@ function sanitizeImportedPreset(preset){
     }
     found++;
   }
-  // 알려진 필드의 타입 검증을 마친 뒤 옛 전역 OFF를 새 범위 설정에 옮긴다.
-  if(sourceValues.parallelTranslationLayout === 'off'){
-    clean.parallelDialogueOn = false;
-    clean.parallelNarrationOn = false;
-  }
   return found ? { name: preset.name.trim(), values: clean } : null;
 }
 // A shared migration runs before either draft hydration or imported-data validation.
 function migrateStyleValues(input, strict = false){
   const values = {...input, transparentTextMode:input.transparentTextMode === 'inherit' ? 'inherit' : 'preserve'};
+  if(values.parallelTranslationSoft !== undefined && strict && typeof values.parallelTranslationSoft !== 'boolean') return null;
+  // 현재 방식이 있으면 우선한다. 옛 OFF 값은 현재의 미적용 방식으로만 옮긴다.
+  if(values.parallelRecognitionMode === undefined){
+    const legacyOff = values.parallelTranslationLayout === 'off'
+      || (values.parallelTranslationSoft !== undefined && !settingFlagOn(values.parallelTranslationSoft));
+    values.parallelRecognitionMode = legacyOff ? 'off' : DEFAULT_STYLE.parallelRecognitionMode;
+  }
+  if(values.parallelTranslationLayout === 'off') values.parallelTranslationLayout = 'auto';
   const dialogueStyles = {messenger:'messenger2', split:'badge', quote:'box'};
   if(Object.hasOwn(dialogueStyles, values.dlgStyle)) values.dlgStyle = dialogueStyles[values.dlgStyle];
   for(const [current, legacy] of [['foldTitleDecorationOn','foldTitleMinimal'],['foldDividerOn','foldDividerMinimal']]){
@@ -745,9 +823,7 @@ function migrateStyleValues(input, strict = false){
   }
   if(values.textFont === undefined) values.textFont = values.narrFont !== undefined ? values.narrFont : values.dlgFont;
   if(values.parallelTranslationSoft !== undefined){
-    if(strict && typeof values.parallelTranslationSoft !== 'boolean') return null;
-    if(!settingFlagOn(values.parallelTranslationSoft)) values.parallelTranslationLayout = 'off';
-    else if(values.parallelTranslationLayout === undefined) values.parallelTranslationLayout = 'auto';
+    if(values.parallelTranslationLayout === undefined) values.parallelTranslationLayout = 'auto';
   }
   if(values.commentWidth === undefined) values.commentWidth = values.commentLayout === 'card' ? 'card' : DEFAULT_STYLE.commentWidth;
   if(values.commentAlign === undefined) values.commentAlign = values.commentLayout === 'center' ? 'center' : DEFAULT_STYLE.commentAlign;
@@ -756,8 +832,9 @@ function migrateStyleValues(input, strict = false){
 }
 
 return Object.freeze({
-...Object.freeze({APP_VERSION,
+APP_VERSION,
 EXTRA_PROFILE_SLOTS,
+emphasisMatches,
 STYLE_FIELDS,
 WORK_BOOLEAN_DEFAULTS,
 WORK_BOOLEAN_FIELDS,
@@ -778,8 +855,11 @@ normalizeParallelExclusions,
 rebaseParallelExclusions,
 normalizeProfileEntityOrder,
 normalizeProtocolRelativeUrl,
+normalizeRetiredCoverImageFields,
 savedProfileImageBackgroundOn,
-settingFlagOn}),
+savedProfileDividerMinimal,
+savedProfileCommonVisibility,
+settingFlagOn,
 DEFAULT_STYLE,
 DETAIL_PRESET_FIELDS,
 DRAFT_FIELDS,
@@ -788,6 +868,7 @@ KEYWORD_RULE_LIMIT,
 MAX_CREDIT_ITEMS,
 MAX_CREDIT_PRESETS,
 MAX_DETAIL_PRESETS,
+MAX_WORK_BLOCKS,
 NAME_RULE_LIMIT,
 SAVED_PRESET_FIELDS,
 STYLE_SCHEMA,
@@ -795,6 +876,7 @@ THEME_COLOR_FIELDS,
 advancedPercent,
 composeOutputTheme,
 migrateStyleValues,
+parallelRecognitionKind,
 normalizeCardLayout,
 normalizeCreditItems,
 normalizeCreditPlacement,
@@ -810,6 +892,9 @@ sanitizeCreditPresetList,
 sanitizeExtraCharList,
 sanitizeImportedPreset,
 sanitizeImportedWork,
-softBreakSpacingControlValue
+softBreakSpacingControlValue,
+validStoredName,
+validSlotId,
+inspectSlotRecord
 });
 })();

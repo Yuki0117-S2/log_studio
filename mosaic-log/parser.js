@@ -22,7 +22,10 @@ function autoSpeakerRanges(value){
   const speech = '"(?:\\\\[^\\r\\n]|[^"\\\\\\r\\n])*"|“[^”\\r\\n]*”|「[^」\\r\\n]*」|『[^』\\r\\n]*』';
   const re = new RegExp(protectedText + '|(?<![\\\\*])\\*\\*([^*\\r\\n]{1,80})\\*\\*([ \\t]*(?:[:：][ \\t]*)?)(' + speech + ')','g');
   let match;
-  while((match = re.exec(source)) !== null) if(match[1]?.trim()) ranges.push({start:match.index,end:match.index+match[0].length,text:match[0]});
+  while((match = re.exec(source)) !== null){
+    if(match[1]?.trim()) ranges.push({start:match.index,end:match.index+match[0].length,
+      text:match[0],name:match[1].trim(),speech:match[3]});
+  }
   return ranges;
 }
 
@@ -68,6 +71,17 @@ function normalizeQuotes(text){
     .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035\u02BC\uFF07]/g, "'");
 }
 
+// 따옴표 정규화는 길이를 유지한다. 문자열 전체를 소문자로 바꾸면 İ처럼
+// 길이가 늘어나는 문자 뒤의 위치가 어긋나므로 원래 문자열에서 범위를 찾는다.
+function literalMatchRanges(text, query, caseInsensitive = true){
+  const source = normalizeQuotes(String(text));
+  const needle = normalizeQuotes(String(query));
+  if(!needle) return [];
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(escaped, caseInsensitive ? 'giu' : 'gu');
+  return Array.from(source.matchAll(pattern), match => ({start:match.index,end:match.index + match[0].length}));
+}
+
 function stripMarkers(value){
   return String(value).replace(/__|\*/g, '');
 }
@@ -106,10 +120,57 @@ function bodyCommentLineContexts(value){
   });
 }
 
+function formatMatches(format, value){
+  return format === 'emphasis' ? MosaicState.emphasisMatches(value, true)
+    : Array.from(String(value).matchAll(/__(.+?)__|\*\*(.+?)\*\*/g));
+}
+
 function formatMatchContent(format, match){
   // ***글***에서 강조만 해제할 때 굵기는 남겨 **글**로 되돌린다.
   if(format === 'emphasis' && match[0].startsWith('***')) return `**${match[1]}**`;
   return match[1] !== undefined ? match[1] : match[2];
+}
+
+// 출력 분리와 편집 투영이 같은 서식 구분자 범위를 사용한다.
+function inlineFormatRanges(value){
+  const source = String(value), ranges = [];
+  for(const [pattern,width] of [[/\*\*\*([^*\n]+?)\*\*\*/g,3],[/\*\*(.+?)\*\*/g,2],[/__(.+?)__/g,2]]){
+    for(const match of source.matchAll(pattern)){
+      const start=match.index,end=start+match[0].length;
+      if(width===2 && source[start]==='*' && ranges.some(range=>range.width===3 && start>=range.start && end<=range.end)) continue;
+      ranges.push({start,end,width});
+    }
+  }
+  for(const match of MosaicState.emphasisMatches(source)) ranges.push({start:match.index,end:match.index+match[0].length,width:1});
+  return ranges;
+}
+
+// 원문 조각을 독립 출력해도 양쪽 서식이 균형을 이루도록 닫고 다시 연다.
+function sliceInlineSource(value, start, end, all = inlineFormatRanges(value)){
+  const source = String(value);
+  if(!all.length) return source.slice(start,end);
+  const ranges = all.filter(range => range.end>start && range.start<end && !all.some(outer => outer.width === 3 && range !== outer
+    && range.start+range.width === outer.start+outer.width && range.end-range.width === outer.end-outer.width));
+  const hidden = new Set(), opens = new Map(), closes = new Map();
+  for(const range of ranges){
+    for(let i = 0; i < range.width; i++){hidden.add(range.start+i);hidden.add(range.end-1-i);}
+    const from = Math.max(start,range.start+range.width), to = Math.min(end,range.end-range.width);
+    if(from >= to) continue;
+    let marker = source.slice(range.start,range.start+range.width);
+    // 잘린 굵게·기울임이 같은 자리에서 닫혀도 ***로 재해석되지 않게 한다.
+    if(marker==='**' && ranges.some(inner=>inner.width===1 && inner.start>range.start && inner.end<range.end)) marker='__';
+    const item = {...range,marker};
+    if(!opens.has(from)) opens.set(from,[]);
+    if(!closes.has(to)) closes.set(to,[]);
+    opens.get(from).push(item);closes.get(to).push(item);
+  }
+  let result = '';
+  for(let at = start; at <= end; at++){
+    result += (closes.get(at) || []).sort((a,b)=>b.start-a.start || a.end-b.end).map(item=>item.marker).join('');
+    result += (opens.get(at) || []).sort((a,b)=>a.start-b.start || b.end-a.end).map(item=>item.marker).join('');
+    if(at < end && !hidden.has(at)) result += source[at];
+  }
+  return result;
 }
 
 // 따옴표 위치는 정규화 전후에 같다. 단어의 apostrophe와 중첩 인용을 같은
@@ -131,11 +192,21 @@ function quotedTextRanges(value, includeNested = false){
     if(slashes%2) continue;
     const before=source[i-1] || '',after=source[i+1] || '',top=stack.at(-1);
     if(char==="'"){
-      if(latinWord(before) && latinWord(after)) continue; // can't, we're, l'homme
+      // 치환된 이름·기호·서식 끝에도 접미형 목록 없이 같은 단어 경계를 적용한다.
+      // 짧은 조각만 읽어 원문 좌표와 긴 본문의 순회 비용을 유지한다.
+      const wordBefore=/[\p{L}\p{M}\p{N}\p{S}]$/u.test(source.slice(Math.max(0,i-2),i))
+        || /[\p{L}\p{M}\p{N}\p{S}][*_}\])>]+$/u.test(source.slice(Math.max(0,i-16),i));
+      const wordAfter=/^[\p{Script=Latin}\p{N}]/u.test(source.slice(i+1,i+3));
+      const quotedWordBefore=before==='"' && !(top && top.quote==='"' && top.start===i-1);
+      if((wordBefore || quotedWordBefore) && wordAfter) continue;
+      const following=source.slice(i+1,i+24);
+      const leading=/^(?:em|cause|til|till|tis|twas|twere|twill|twould|bout|round|nuff|cept|scuse|cuz|cos|coz|[0-9]{2}s?)\b(?!'(?![A-Za-z0-9]))/i.test(following);
+      const joinedAnd=/^n'[\t ]+[A-Za-z]/i.test(following)
+        && /[\p{Script=Latin}\p{N}][\t ]+$/u.test(source.slice(Math.max(0,i-8),i));
+      if(!wordBefore && (leading || joinedAnd)) continue;
+      // 열린 속마음이 없을 때 단어 끝의 '는 소유격·생략 표기이며 새 인용을 열지 않는다.
+      if(latinWord(before) && (!top || top.quote!=="'")) continue;
       if(top){
-        const following=source.slice(i+1,i+20);
-        const leading=/^(?:em|cause|til|tis|twas|twere|twill|twould|bout|round|nuff)\b(?!')/i.test(following);
-        if(!latinWord(before) && leading) continue;
         const possessive=/[sS0-9]/.test(before) && /^[\t ]+\p{L}/u.test(following);
         if(possessive && (top.quote!=="'" || /[\t ]/.test(source.slice(Math.max(top.start+1,i-128),i)))) continue;
       }
@@ -156,8 +227,20 @@ function parallelDialogueSegments(line){
   let cursor=0;
   for(const quote of quotedTextRanges(source)){
     if(!quote.closed || quote.start<cursor) continue;
+    // 따옴표 안에서는 마지막 괄호만 번역으로 받는다. 괄호 뒤에 대사가
+    // 더 있으면 부가 설명일 수 있으므로 병기로 분리하지 않는다.
+    const inner=/^(.+?)([\t ]*)([（(])([^()（）\r\n]+)([)）])$/.exec(source.slice(quote.start+1,quote.end-1));
+    if(inner && inner[1].trim() && inner[4].trim() && (inner[3]==='(' ? inner[5]===')' : inner[5]==='）')){
+      segments.push({start:quote.start,end:quote.end,
+        original:source[quote.start]+inner[1]+source[quote.end-1],
+        betweenOriginalAndGroup:'',translationGroup:inner[3]+inner[4]+inner[5],
+        innerTranslation:true,groupOffset:1+inner[1].length+inner[2].length,
+        originalContentEnd:1+inner[1].length});
+      cursor=quote.end;
+      continue;
+    }
     const group=/^([\t ]*)([（(])([^()（）\r\n]+)([)）])/.exec(source.slice(quote.end));
-    if(!group || (group[2]==='(' ? group[4]!==')' : group[4]!=='）')) continue;
+    if(!group || !group[3].trim() || (group[2]==='(' ? group[4]!==')' : group[4]!=='）')) continue;
     const end=quote.end+group[0].length;
     segments.push({start:quote.start,end,original:source.slice(quote.start,quote.end),
       betweenOriginalAndGroup:group[1],translationGroup:group[2]+group[3]+group[4]});
@@ -177,13 +260,14 @@ function parallelDialogueParts(line){
 // 말풍선의 대사 구분자만 숨긴다. 병행 번역 안의 인용 부호는 실제 문구로 보존한다.
 function dialogueQuoteRanges(value, settings = {}, options = {}){
   const source=normalizeQuotes(String(value)),ranges=[];
-  // 대사 병행 OFF·나레이션 ON에서도 번역 괄호는 독립 문단으로 보존된다.
-  const narrationParallel=parallelKindEnabled('narration',settings);
-  const pairs=settings.parallelTranslationSoft || narrationParallel ? parallelDialogueSegments(source) : [];
+  // 괄호 번역의 대사·서술 구간을 함께 확인해 번역 안의 구분자를 보존한다.
+  const narrationParallel=bracketParallelEnabled(settings);
+  const pairs=narrationParallel ? parallelDialogueSegments(source) : [];
+  const keepQuotes = settings.paragraphDialogueSecondary ? [] : autoSpeakerRanges(source);
   for(const quote of quotedTextRanges(source)){
     if(!quote.closed || quote.quote!=='"') continue;
-    if(autoSpeakerRanges(source).some(range => quote.start >= range.start && quote.end <= range.end)) continue;
-    const insideTranslation=pairs.some(pair=>quote.start>=pair.start+pair.original.length+pair.betweenOriginalAndGroup.length && quote.end<=pair.end);
+    if(keepQuotes.some(range => quote.start >= range.start && quote.end <= range.end)) continue;
+    const insideTranslation=pairs.some(pair=>quote.start>=pair.start+(pair.groupOffset ?? pair.original.length+pair.betweenOriginalAndGroup.length) && quote.end<=pair.end);
     const before=source.slice(0,quote.start).trim(),after=source.slice(quote.end).trim();
     // 화면의 독립 번역 괄호는 인용부호를 보여 준다. 원문 편집 범위를 넓힐 때는
     // 같은 모양의 원문에서 실제 대사로 분리된 인용부호까지 함께 처리해야 한다.
@@ -194,16 +278,25 @@ function dialogueQuoteRanges(value, settings = {}, options = {}){
   return ranges;
 }
 
-function parallelKindEnabled(kind, settings = {}){
-  if(settings.parallelTranslationLayout === 'off') return false;
-  return kind === 'narration' ? settings.parallelNarrationOn === true
-    : settings.parallelDialogueOn !== false && settings.parallelTranslationSoft !== false;
+function bracketParallelEnabled(settings = {}){
+  if(settings.parallelTranslationLayout === 'off' || MosaicState.parallelRecognitionKind(settings) !== 'bracket') return false;
+  return true;
 }
 
+// 기존 공개 호출은 보존한다. 대상별 적용 스위치는 제공하지 않는다.
+function parallelKindEnabled(_kind, settings = {}){ return bracketParallelEnabled(settings); }
+
 // 문법을 추가하지 않는다. 줄/BR 끝과 다음 대사 앞의 서술 조각 끝을 같은 경계로 본다.
-function parallelSegments(value, settings = {}){
+function parallelSegments(value, settings = {}, options = {}){
   const source = normalizeQuotes(String(value)), result = [];
   const comments = bodyCommentLineContexts(source);
+  // 이미 출력된 [BR] 대사의 편집 투영에서만 연결된 쌍을 함께 찾는다.
+  // 일반 본문 해석·나레이션 분할·병행 제외 후보의 기존 경계는 유지한다.
+  const softDialogues = !options.softDialogueGroups || settings.bodyCommentLiteral || !source.includes(SOFT_BREAK_TOKEN) ? [] : parallelDialogueSegments(source)
+    .filter(segment=>segment.original.includes(SOFT_BREAK_TOKEN) || segment.translationGroup.includes(SOFT_BREAK_TOKEN))
+    .filter(segment=>!comments.some(comment=>comment && comment.start<segment.end && comment.end>segment.start))
+    .map(segment=>({...segment,kind:'dialogue'}));
+  result.push(...softDialogues);
   let base = 0;
   source.split(/\n|\uE200/).forEach((line,index) => {
     const sourceLength=line.length;
@@ -211,7 +304,6 @@ function parallelSegments(value, settings = {}){
     line=line.replace(/\[BR\][ \t]*$/i,'');
     const dialogues = parallelDialogueSegments(line).map(segment => ({...segment,kind:'dialogue'}));
     result.push(...dialogues.map(segment => ({...segment,start:base+segment.start,end:base+segment.end})));
-    if(settings.parallelNarrationOn !== true){base+=sourceLength+1;return;}
     const quotes=quotedTextRanges(line);
     const boundaries=quotes.filter(quote=>quote.closed && quote.quote==='"'
       && !dialogues.some(segment=>quote.start>segment.start && quote.end<=segment.end)).map(quote=>{
@@ -229,7 +321,7 @@ function parallelSegments(value, settings = {}){
     if(/^[>#\[]/.test(line.slice(contentStart))){base+=sourceLength+1;return;}
     for(const boundary of boundaries){
       const ending = /([（(])([^()（）\r\n]+)([)）])[ \t]*$/.exec(line.slice(0,boundary));
-      if(ending && ((ending[1] === '(' && ending[3] === ')') || (ending[1] === '（' && ending[3] === '）'))){
+      if(ending && ending[2].trim() && ((ending[1] === '(' && ending[3] === ')') || (ending[1] === '（' && ending[3] === '）'))){
         let start=contentStart;
         const end = ending.index+ending[0].trimEnd().length;
         // 문장 안의 작은따옴표 속마음은 나레이션의 일부다. 그 뒤로 시작점을
@@ -249,7 +341,8 @@ function parallelSegments(value, settings = {}){
     }
     base += sourceLength+1;
   });
-  return result.sort((a,b)=>a.start-b.start);
+  return result.filter(segment=>!softDialogues.some(pair=>pair!==segment && pair.start<segment.end && pair.end>segment.start))
+    .sort((a,b)=>a.start-b.start);
 }
 
 function parallelSegmentKey(segment){
@@ -260,7 +353,10 @@ function resolveParallelSegment(segment, settings = {}){
   const context = settings.parallelContext;
   if(context){
     const key = parallelSegmentKey(segment);
-    const at = context.items.findIndex((item,index) => index >= context.cursor && parallelSegmentKey(item) === key);
+    let at = -1;
+    for(let index = context.cursor || 0; index < context.items.length; index++){
+      if(parallelSegmentKey(context.items[index]) === key){ at = index; break; }
+    }
     if(at >= 0){ context.cursor=at+1; return {...segment,excluded:context.items[at].excluded}; }
   }
   const match = settings.parallelResolvedCandidates?.find(item => item.start === segment.start && parallelSegmentKey(item) === parallelSegmentKey(segment));
@@ -268,9 +364,10 @@ function resolveParallelSegment(segment, settings = {}){
 }
 
 function parallelOutputCandidates(value, settings = {}, projection){
+  if(!bracketParallelEnabled(settings)) return [];
   const source=String(value), output=projection || outputTextProjection(source,settings);
   const base=settings.outputRuleSourceOffset || 0;
-  return parallelSegments(output.text,outputRuleSettings(settings)).filter(segment=>parallelKindEnabled(segment.kind,settings)).flatMap(segment=>{
+  return parallelSegments(output.text,outputRuleSettings(settings)).flatMap(segment=>{
     const spans=output.spans?.slice(segment.start,segment.end);
     if(!spans?.length)return [];
     const start=spans.reduce((min,span)=>Math.min(min,span.start),Infinity),end=spans.reduce((max,span)=>Math.max(max,span.end),0);
@@ -287,21 +384,29 @@ function parallelHidesDialogueQuotes(settings){
   return settings.dlgStyle === 'messenger2' || settings.dlgStyle === 'messenger';
 }
 
+// 출력과 편집 투영이 같은 자동/이어쓰기/아래쓰기 기준을 사용한다.
+function parallelTranslationPlacement(settings){
+  const selected = settings.parallelTranslationLayout || 'auto';
+  if(selected === 'off') return 'plain';
+  if(selected === 'inline' || selected === 'stack') return selected;
+  return ['softlight', 'highlight'].includes(settings.dlgStyle) ? 'inline' : 'stack';
+}
+
 function parallelDisplayParts(segment, settings = {}){
-  const enabled = !segment.excluded && parallelKindEnabled(segment.kind || 'dialogue',settings);
+  const enabled = !segment.excluded && bracketParallelEnabled(settings);
   const reverse = enabled && settings.parallelTranslationOrder === 'translation';
   const hide = enabled && settings.parallelTranslationBrackets === 'hide';
   const quote = segment.kind === 'narration' ? '' : segment.original[0];
   const original = quote ? segment.original.slice(1,-1) : segment.original;
   const inner = segment.translationGroup.slice(1,-1), rawTranslation = inner.trim();
-  // 번역 우선은 대사용 큰따옴표를 새로 두르므로 기존 번역의 바깥 큰따옴표와
-  // 중복하지 않는다. 메신저는 두 쪽 모두 생략하며 내부 인용·원문은 보존한다.
+  // 병행 대사의 보조 문장은 표시 순서와 무관하게 바깥 큰따옴표를 생략한다.
+  // 주 대사의 구분자는 표현 방식에 따르며 내부 인용·원문은 보존한다.
   // 생략한 기호만큼 편집 좌표도 안쪽으로 옮겨 숨긴 입력 구분자를 유지한다.
-  const wrapper = enabled && quote === '"' && (reverse || parallelHidesDialogueQuotes(settings))
+  const wrapper = enabled && quote === '"'
     ? quotedTextRanges(rawTranslation).find(range=>range.closed && range.quote==='"' && range.start===0 && range.end===rawTranslation.length)
     : null;
   const translation = wrapper ? rawTranslation.slice(1,-1) : rawTranslation;
-  const open = segment.start+segment.original.length+segment.betweenOriginalAndGroup.length;
+  const open = segment.start+(segment.groupOffset ?? segment.original.length+segment.betweenOriginalAndGroup.length);
   const leading = inner.length-inner.trimStart().length;
   const translationStart = open+1+leading+(wrapper ? 1 : 0);
   const translationGroup = wrapper
@@ -310,7 +415,7 @@ function parallelDisplayParts(segment, settings = {}){
   return {reverse,hide,quote,original,translation,translationStart,open,translationQuoted:!!wrapper,
     primary:reverse ? quote+translation+quote : segment.original,
     secondary:reverse ? segment.translationGroup[0]+original+segment.translationGroup.at(-1) : translationGroup,
-    between:reverse || hide ? ' ' : segment.betweenOriginalAndGroup};
+    between:enabled ? ' ' : segment.betweenOriginalAndGroup};
 }
 
 // 출력 순서를 뒤집어도 원문 인덱스는 그대로 남긴다. 새 서술 문법은 인식하지 않는다.
@@ -321,26 +426,31 @@ function parallelTextProjection(value, settings = {}){
     for(let at=start;at<end;at++){text.push(source[at]);spans.push({start:at,end:at+1,part,editable});}
   };
   const generated = (char,start,end,part) => {text.push(char);spans.push({start,end,part,editable:false});};
-  if(settings.parallelTranslationOrder !== 'translation' && settings.parallelTranslationBrackets !== 'hide' && !parallelHidesDialogueQuotes(settings)){
-    copy(0,source.length);return {text:source,spans,changed:false};
-  }
   let cursor=0;
-  parallelSegments(source,settings).filter(segment=>parallelKindEnabled(segment.kind,settings)).map(segment=>resolveParallelSegment(segment,settings)).forEach((segment,index) => {
+  if(bracketParallelEnabled(settings)) parallelSegments(source,settings,{softDialogueGroups:true}).map(segment=>resolveParallelSegment(segment,settings)).forEach((segment,index) => {
     if(segment.excluded) return;
     const parts = parallelDisplayParts(segment,settings), key='pair'+index;
     // 직접 편집에서는 원문 우선 메신저의 숨긴 대사 구분자도 같은 좌표로 보호한다.
-    if(!parts.reverse && !parts.hide && !parts.translationQuoted && !settings.parallelEditProjection) return;
+    if(!segment.innerTranslation && !parts.reverse && !parts.hide && !parts.translationQuoted && parts.between===segment.betweenOriginalAndGroup && !settings.parallelEditProjection) return;
     copy(cursor,segment.start);
-    const original=[segment.start+(parts.quote ? 1 : 0),segment.start+segment.original.length-(parts.quote ? 1 : 0),key+':original'];
+    const original=[segment.start+(parts.quote ? 1 : 0),segment.start+(segment.originalContentEnd ?? segment.original.length-(parts.quote ? 1 : 0)),key+':original'];
     const translation=[parts.translationStart,parts.translationStart+parts.translation.length,key+':translation'];
     const first=parts.reverse?translation:original, second=parts.reverse?original:translation;
     const showQuote=parts.quote && !(parallelHidesDialogueQuotes(settings) && parts.quote==='"');
     if(showQuote)generated(parts.quote,first[0],first[0],key+':shell');
     copy(...first);
     if(showQuote)generated(parts.quote,first[1],first[1],key+':shell');
-    generated(' ',first[1],first[1],key+':shell');
+    const mode = parts.quote === "'" ? settings.parallelTranslationLayout === 'stack' ? 'stack' : 'inline'
+      : parallelTranslationPlacement(settings);
+    for(const char of mode === 'stack' ? ' ' : parts.between)generated(char,first[1],first[1],key+':shell');
     if(!parts.hide)generated(segment.translationGroup[0],second[0],second[0],key+':shell');
+    // 원문 우선·괄호 표시에서는 출력도 괄호 안의 원래 여백을 보존한다.
+    // 숨긴 따옴표와 여백을 내용 편집 범위로 섞지 않고 같은 표시 좌표를 만든다.
+    if(!parts.reverse && !parts.hide)
+      copy(parts.open+1,parts.translationStart-(parts.translationQuoted ? 1 : 0),key+':shell',false);
     copy(...second);
+    if(!parts.reverse && !parts.hide)
+      copy(parts.translationStart+parts.translation.length+(parts.translationQuoted ? 1 : 0),segment.end-(segment.innerTranslation ? 2 : 1),key+':shell',false);
     if(!parts.hide)generated(segment.translationGroup.at(-1),second[1],second[1],key+':shell');
     cursor=segment.end;
   });
@@ -350,10 +460,10 @@ function parallelTextProjection(value, settings = {}){
 
 function parallelSourceBounds(value,bounds,settings = {}){
   const result={...bounds};
-  if(settings.parallelTranslationOrder !== 'translation' && settings.parallelTranslationBrackets !== 'hide' && !parallelHidesDialogueQuotes(settings))return result;
-  for(const segment of parallelSegments(value,settings).filter(segment=>parallelKindEnabled(segment.kind,settings))){
+  if(!bracketParallelEnabled(settings)) return result;
+  for(const segment of parallelSegments(value,settings)){
     const parts=parallelDisplayParts(segment,settings);
-    if(!parts.reverse && !parts.hide && !parts.translationQuoted) continue;
+    if(!segment.innerTranslation && !parts.reverse && !parts.hide && !parts.translationQuoted && parts.between===segment.betweenOriginalAndGroup) continue;
     if(result.start<=segment.start+(parts.quote ? 1 : 0) && result.end>=parts.translationStart+parts.translation.length){
       result.start=Math.min(result.start,segment.start);
       result.end=Math.max(result.end,segment.end);
@@ -411,11 +521,16 @@ function processInline(text, emphasisColor, options){
     cursor=quote.end;
   }
   content+=escapeTextHTML(source.slice(cursor));
-  return content
+  const formatted = content
     .replace(/\*\*\*([^*\n]+?)\*\*\*/g, (m, inner) => strong(em(inner, true)))
     .replace(/\*\*(.+?)\*\*/g, (m, inner) => strong(inner))
-    .replace(/__(.+?)__/g, (m, inner) => strong(inner))
-    .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, (m, inner) => em(inner));
+    .replace(/__(.+?)__/g, (m, inner) => strong(inner));
+  let result = '', last = 0;
+  for(const match of MosaicState.emphasisMatches(formatted)){
+    result += formatted.slice(last, match.index) + em(match[1]);
+    last = match.index + match[0].length;
+  }
+  return result + formatted.slice(last);
 }
 
 const SOFT_BREAK_TOKEN = '\uE200';
@@ -433,7 +548,8 @@ function processBodyInline(text, emphasisColor, options){
 // 원문 범위를 함께 만든다. 뒤 규칙은 앞 규칙의 결과에 추가 순서대로 적용한다.
 function hasBatchim(word){
   const normalized = (word || '').trim();
-  if(/^(?:char|user)$/i.test(normalized)) return false;
+  // 이름 치환용 자리표시자는 중괄호 유무와 관계없이 받침 없는 발음으로 본다.
+  if(/^(?:char|user|\{\{(?:char|user)\}\})$/i.test(normalized)) return false;
   // 단일 알파벳의 한글 이름만 판정한다. L/M/N/R은 엘/엠/엔/알 기준이며
   // Avatar 같은 단어·약어의 끝 글자에는 이 발음 규칙을 적용하지 않는다.
   if(/^[a-z]$/i.test(normalized)) return /^[lmnr]$/i.test(normalized);
@@ -540,6 +656,10 @@ function applyOutputTextRules(value, settings){
 }
 
 function outputRuleSettings(settings){
+  const parallelTranslationSoft = bracketParallelEnabled(settings);
+  if(settings.parallelTranslationSoft !== parallelTranslationSoft){
+    settings = {...settings,parallelTranslationSoft};
+  }
   if(settings.outputRulesProjected || !(settings.nameRules || []).some(rule => rule.enabled !== false)) return settings;
   const exactName = value => {
     let result = value;
@@ -554,29 +674,36 @@ function outputRuleSettings(settings){
     extraChars:(settings.extraChars || []).map(char => ({...char,sourceName:char.name,name:exactName(char.name) }))};
 }
 return Object.freeze({
-...Object.freeze({
 normalizeAngleSpeakers,
-autoSpeakerRanges,parseBodyCommentLine,
+autoSpeakerRanges,
+parseBodyCommentLine,
 bodyCommentContinuation,
 bodyCommentLineContexts,
 quotedTextRanges,
 dialogueQuoteRanges,
 parallelSegments,
 parallelKindEnabled,
+bracketParallelEnabled,
 parallelOutputCandidates,
 resolveParallelSegment,
 parallelDisplayParts,
+parallelTranslationPlacement,
+parallelHidesDialogueQuotes,
 parallelTextProjection,
 parallelSourceBounds,
 applyOutputTextRules,
 outputRuleSettings,
 outputTextProjection,
 SOFT_BREAK_TOKEN,
+formatMatches,
 formatMatchContent,
+inlineFormatRanges,
+sliceInlineSource,
 normalizeBodyHrMarkers,
 normalizeQuotes,
+literalMatchRanges,
 normalizeStandaloneHr,
-stripMarkers}),
+stripMarkers,
 escapeAttr,
 escapeCssUrl,
 escapeHTML,

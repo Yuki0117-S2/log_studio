@@ -1,25 +1,25 @@
 <!DOCTYPE html>
-<!-- 조각로그 v1.9.0 · 배포본 index(v1.4.2.1) 기반 기능 통합·정리본 -->
+<!-- 조각로그 v1.10.0 · 배포본 index(v1.4.2.1) 기반 기능 통합·정리본 -->
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
 <script>try{if(localStorage.getItem('mosaicUiMode_v1')==='night')document.documentElement.classList.add('uiNight');const palette=localStorage.getItem('mosaicUiPalette_v1');if(['gray','blue','pink','yellow'].includes(palette))document.documentElement.dataset.uiPalette=palette}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>조각로그</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext x='52.5%25' y='53%25' dominant-baseline='central' text-anchor='middle' font-size='56'%3E%F0%9F%A7%A9%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext x='51%25' y='55.5%25' dominant-baseline='central' text-anchor='middle' font-size='56'%3E%F0%9F%A7%A9%3C/text%3E%3C/svg%3E">
 <!-- 미설치 환경에서도 디자인 탭에서 서체를 비교할 수 있도록 웹폰트를 불러옵니다. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;700;800&amp;family=Noto+Serif+KR:wght@400;600;700;800&amp;display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="./styles.css?v=1.9.0-studio-1">
+<link rel="stylesheet" href="./styles.css?v=5dea93702b55">
 </head>
 <body>
 
 <div id="sidebar">
   <div id="sidebarTop">
     <div id="brandRow">
-      <h1><span class="brandName">조각로그</span><span class="brandMeta"><span class="enName">Mosaic Log</span><a class="appVersion" href="https://github.com/mosaic-log/mosaic-log.github.io" target="_blank" rel="noopener noreferrer" title="GitHub에서 현재 버전 보기" aria-label="조각로그 v1.9.0 GitHub 저장소 열기">v1.9.0 + 커스텀</a></span></h1>
+      <h1><span class="brandName"><span class="brandInitial">조</span>각<span class="brandLogInitial">로</span>그</span><span class="brandMeta"><span class="enName">M<span class="enTighterSpacing">os</span>a<span class="enTightSpacing">i</span>c <span class="enTighterSpacing">Lo</span>g</span><a class="appVersion" href="https://github.com/mosaic-log/mosaic-log.github.io" target="_blank" rel="noopener noreferrer" title="GitHub에서 현재 버전 보기" aria-label="조각로그 v1.10.0 GitHub 저장소 열기"><span class="versionPrefix">v</span>1.10.0 + 커스텀</a></span></h1>
       <span class="brandActions">
         <span id="draftStatus" class="draftStatus" data-state="saved" aria-live="polite">저장됨</span>
         <button class="uiButton" type="button" id="archiveOpenBtn" aria-expanded="false" aria-controls="archiveDrawer">보관함</button>
@@ -32,21 +32,21 @@
     </div>
 
     <div class="tabBar" role="tablist" aria-label="설정">
-      <button type="button" id="tabBtnCover" class="tabBtn active" data-tab="tabCover" role="tab" aria-controls="tabCover" aria-selected="true" tabindex="0">표지</button>
-      <button type="button" id="tabBtnBody" class="tabBtn" data-tab="tabBody" role="tab" aria-controls="tabBody" aria-selected="false" tabindex="-1">본문</button>
+      <button type="button" id="tabBtnCover" class="tabBtn" data-tab="tabCover" role="tab" aria-controls="tabCover" aria-selected="false" tabindex="-1">표지</button>
+      <button type="button" id="tabBtnBody" class="tabBtn active" data-tab="tabBody" role="tab" aria-controls="tabBody" aria-selected="true" tabindex="0">본문</button>
       <button type="button" id="tabBtnDesign" class="tabBtn" data-tab="tabDesign" role="tab" aria-controls="tabDesign" aria-selected="false" tabindex="-1">디자인</button>
       <button type="button" id="tabBtnTheme" class="tabBtn" data-tab="tabTheme" role="tab" aria-controls="tabTheme" aria-selected="false" tabindex="-1">테마</button>
     </div>
   </div>
 
-<div class="tabPanel active" id="tabCover" role="tabpanel" aria-labelledby="tabBtnCover">
+<div class="tabPanel" id="tabCover" role="tabpanel" aria-labelledby="tabBtnCover">
 
   <details class="group foldGroup coverFold halfControls imageControls settingsForm" id="imageGroup">
-    <summary class="group-title foldHead"><span class="coverFoldTitle">대표 이미지</span><span class="coverFoldMeta" id="imageCoverSummary"></span><span class="coverFoldActions"><label class="coverVisibilitySwitch" title="대표 이미지 표시 전환"><input type="checkbox" id="imgOn" checked aria-label="대표 이미지 표시"><span class="coverVisibilitySwitchTrack" aria-hidden="true"></span></label></span><span class="foldArrow" aria-hidden="true"></span></summary>
+    <summary class="group-title foldHead"><span class="coverFoldTitle">대표 이미지</span><span class="coverFoldMeta" id="imageCoverSummary"></span><span class="coverFoldActions"><label class="coverVisibilitySwitch" title="대표 이미지 표시 전환"><input type="checkbox" id="imgOn" aria-label="대표 이미지 표시"><span class="coverVisibilitySwitchTrack" aria-hidden="true"></span></label></span><span class="foldArrow" aria-hidden="true"></span></summary>
     <div class="foldBody">
     <p class="group-desc">첫 화면 대표 이미지·위치</p>
     <div class="row">
-      <input type="url" id="imgUrl" maxlength="8192" aria-label="대표 이미지 URL" placeholder="이미지 URL 붙여넣기" value="https://mosaic-log.github.io/Top_image.png">
+      <input type="url" id="imgUrl" maxlength="8192" aria-label="대표 이미지 URL" placeholder="이미지 URL 붙여넣기">
     </div>
     <div class="imageCheckRow"><span class="imageLoadStatus" id="imageLoadStatus" data-state="idle" aria-live="polite" hidden></span></div>
     <div class="row">
@@ -72,11 +72,11 @@
     <div class="foldBody">
     <p class="group-desc">제목·부제 구성 · 빈 항목 자동 생략</p>
     <div class="row segmentedChoiceRow">
-      <label id="titleMinimalLabel">표현</label>
+      <label id="titleMinimalLabel">구분선</label>
       <input type="checkbox" id="titleMinimal" hidden>
       <span class="segmentedChoice" data-minimal-control="titleMinimal" role="group" aria-labelledby="titleMinimalLabel">
-        <button class="uiButton" type="button" data-value="default" aria-pressed="true">기본</button>
-        <button class="uiButton" type="button" data-value="minimal" aria-pressed="false">미니멀</button>
+        <button class="uiButton" type="button" data-value="default" aria-pressed="true">표시</button>
+        <button class="uiButton" type="button" data-value="minimal" aria-pressed="false">숨김</button>
       </span>
     </div>
     <div class="row imageBackgroundToggleRow segmentedChoiceRow titleBackgroundChoiceRow">
@@ -153,11 +153,11 @@
       <div class="profileSubBody profileBaseSettings">
       <p class="group-desc">최상단 또는 표지 아래에 인물 소개</p>
       <div class="row segmentedChoiceRow">
-        <label id="profileMinimalLabel">표현</label>
-        <input type="checkbox" id="profileMinimal" hidden>
-        <span class="segmentedChoice" data-minimal-control="profileMinimal" role="group" aria-labelledby="profileMinimalLabel">
-          <button class="uiButton" type="button" data-value="default" aria-pressed="true">기본</button>
-          <button class="uiButton" type="button" data-value="minimal" aria-pressed="false">미니멀</button>
+        <label id="profileDividerMinimalLabel">구분선</label>
+        <input type="checkbox" id="profileDividerMinimal" hidden>
+        <span class="segmentedChoice" data-minimal-control="profileDividerMinimal" role="group" aria-labelledby="profileDividerMinimalLabel">
+          <button class="uiButton" type="button" data-value="default" aria-pressed="true">표시</button>
+          <button class="uiButton" type="button" data-value="minimal" aria-pressed="false">숨김</button>
         </span>
       </div>
       <div class="row segmentedChoiceRow">
@@ -334,21 +334,45 @@
       <button type="button" id="profileAddBtn" class="profileAddBtn">+ 인물 추가</button>
 
       <details class="profileSubFold" id="profileCommonGroup">
-        <summary class="profileSubHead"><span class="profileSubTitle">관계와 상황</span><span class="profileSubActions"><button type="button" class="profileResetIconBtn" id="profileCommonResetBtn" aria-label="관계와 상황 내용 초기화" title="관계와 상황 내용 초기화">↺</button><label class="coverVisibilitySwitch" title="관계와 상황 표시 전환"><input type="checkbox" id="profileCommonOn" checked aria-label="관계와 상황 표시"><span class="coverVisibilitySwitchTrack" aria-hidden="true"></span></label></span><span class="profileSubArrow" aria-hidden="true"></span></summary>
+        <summary class="profileSubHead"><span class="profileSubTitle">관계와 상황</span><span class="profileSubArrow" aria-hidden="true"></span></summary>
         <div class="profileSubBody">
-      <div class="row profileTagsRow">
-        <label id="profileRelationshipLabel">관계·키워드</label>
-        <div class="profileTagFields" role="group" aria-labelledby="profileRelationshipLabel">
-          <input type="text" id="profileRelationship1" maxlength="150" placeholder="관계 1">
-          <input type="text" id="profileRelationship2" maxlength="150" placeholder="관계 2">
-          <input type="text" id="profileRelationship3" maxlength="150" placeholder="관계 3">
-        </div>
-        <input type="hidden" id="profileRelationship" value="">
-      </div>
-      <div class="row">
-        <label for="profileSituation">상황·요약</label>
-        <textarea id="profileSituation" maxlength="1000" rows="3" style="min-height:76px; resize:vertical;" placeholder="현재 상황, 분위기, 관계 요약, 장면 설명 등을 자유롭게 입력"></textarea>
-      </div>
+          <div class="profileCommonSection" id="profileRelationshipGroup" role="group" aria-labelledby="profileRelationshipSectionTitle">
+            <div class="profileCommonHead">
+              <h4 class="profileCommonTitle" id="profileRelationshipSectionTitle">관계</h4>
+              <span class="profileSubActions"><button type="button" class="profileResetIconBtn" id="profileRelationshipResetBtn" aria-label="관계 내용 초기화" title="관계 내용 초기화">↺</button><label class="coverVisibilitySwitch" title="관계 표시 전환"><input type="checkbox" id="profileRelationshipOn" checked aria-label="관계 표시"><span class="coverVisibilitySwitchTrack" aria-hidden="true"></span></label></span>
+            </div>
+            <div class="profileSubBody">
+              <div class="row">
+                <label for="profileRelationshipHeading">라벨</label>
+                <input type="text" id="profileRelationshipHeading" maxlength="80" aria-label="관계 라벨">
+              </div>
+              <div class="row profileTagsRow">
+                <label id="profileRelationshipLabel">키워드</label>
+                <div class="profileTagFields" role="group" aria-labelledby="profileRelationshipLabel">
+                  <input type="text" id="profileRelationship1" maxlength="150" placeholder="관계 1">
+                  <input type="text" id="profileRelationship2" maxlength="150" placeholder="관계 2">
+                  <input type="text" id="profileRelationship3" maxlength="150" placeholder="관계 3">
+                </div>
+                <input type="hidden" id="profileRelationship" value="">
+              </div>
+            </div>
+          </div>
+          <div class="profileCommonSection" id="profileSituationGroup" role="group" aria-labelledby="profileSituationSectionTitle">
+            <div class="profileCommonHead">
+              <h4 class="profileCommonTitle" id="profileSituationSectionTitle">상황</h4>
+              <span class="profileSubActions"><button type="button" class="profileResetIconBtn" id="profileSituationResetBtn" aria-label="상황 내용 초기화" title="상황 내용 초기화">↺</button><label class="coverVisibilitySwitch" title="상황 표시 전환"><input type="checkbox" id="profileSituationOn" checked aria-label="상황 표시"><span class="coverVisibilitySwitchTrack" aria-hidden="true"></span></label></span>
+            </div>
+            <div class="profileSubBody">
+              <div class="row">
+                <label for="profileSituationHeading">라벨</label>
+                <input type="text" id="profileSituationHeading" maxlength="80" aria-label="상황 라벨">
+              </div>
+              <div class="row">
+                <label for="profileSituation">요약</label>
+                <textarea id="profileSituation" maxlength="1000" rows="3" style="min-height:76px; resize:vertical;" placeholder="현재 상황, 분위기, 관계 요약, 장면 설명 등을 자유롭게 입력"></textarea>
+              </div>
+            </div>
+          </div>
         </div>
       </details>
     </div>
@@ -411,10 +435,10 @@
 
 </div><!-- /tabCover -->
 
-<div class="tabPanel" id="tabBody" role="tabpanel" aria-labelledby="tabBtnBody">
+<div class="tabPanel active" id="tabBody" role="tabpanel" aria-labelledby="tabBtnBody">
 
   <details class="group foldGroup bodyFold bodyEditorFold" id="bodyInputGroup" open>
-    <summary class="group-title foldHead"><span class="bodyFoldTitle">본문 입력</span><span class="foldArrow" aria-hidden="true"></span></summary>
+    <summary class="group-title foldHead"><span class="bodyFoldTitle">본문 입력</span><span class="bodyFoldMeta" id="bodyInputSummary" aria-live="polite"></span><span class="foldArrow" aria-hidden="true"></span></summary>
     <div class="foldBody">
     <div class="bodyEditorOptions" role="group" aria-label="본문 보기">
       <p class="group-desc bodyEditorDesc">카드 단위 작성·편집</p>
@@ -435,7 +459,7 @@
         <button class="uiToolbarButton" type="button" id="insertImgBtn" title="본문·코멘트에 이미지 삽입">이미지</button>
         <button class="uiToolbarButton" type="button" id="insertCommentBtn" title="선택한 글을 메모로 적용 · 선택 없으면 현재 줄 아래에 삽입">메모</button>
         <button class="uiToolbarButton" type="button" id="insertQuoteBtn" title="인용/편지/시스템 메시지 블록">인용</button>
-        <button class="uiToolbarButton" type="button" id="insertFoldBtn" title="본문 일부를 접었다 펼치는 영역으로 묶기">부분접기</button>
+        <button class="uiToolbarButton" type="button" id="insertFoldBtn" title="본문·코멘트 일부를 접었다 펼치는 영역으로 묶기">부분접기</button>
       </span>
     </div>
     <div id="cardEditors"></div>
@@ -456,6 +480,7 @@
         <div class="syntaxHelpSectionTitle">글자와 대사</div>
         <p class="hint"><b>자동 인물색:</b> <code>**이름** "대사"</code> · 등록 없이 이름과 대사를 같은 색으로 표시</p>
         <p class="hint"><b>대사:</b> <code>"…"</code> 인식 · 글자 강조·배경 강조 외 방식은 대사를 별도 줄로 출력</p>
+        <p class="hint"><b>병행 번역:</b> 디자인 → 원문 병행</p>
         <p class="hint"><b>강조:</b> <code>*이 부분*</code> → 강조 색상 이탤릭</p>
         <p class="hint"><b>속마음:</b> <code>'이 부분'</code> → 강조 색상 · 기울임 없음</p>
         <p class="hint"><b>굵게:</b> <code>**이 부분**</code> · 굵게 + 강조 <code>***둘 다***</code></p>
@@ -473,9 +498,11 @@
       </div>
       <div class="syntaxHelpSection">
         <div class="syntaxHelpSectionTitle">접기와 이미지</div>
-        <p class="hint"><b>카드 접기:</b> 헤더의 <b>접기 카드</b> 체크 · <b>✦ 제목 ✦</b> 표지 · 빈 제목 <b>✦ ✦ ✦</b> · 대표 이미지·표제 상시 노출</p>
+        <p class="hint"><b>카드 접기:</b> 헤더의 <b>카드 접기</b> 체크 · <b>✦ 제목 ✦</b> 표지 · 빈 제목 <b>✦ ✦ ✦</b> · 대표 이미지·표제 상시 노출</p>
         <p class="hint"><b>접기 카드 미니멀:</b> 제목·본문 사이 선 대신 여백</p>
         <p class="hint"><b>일부 접기:</b> <code>[접기 제목]</code> … <code>[/접기]</code> · 제목 생략 가능 · 미종료 시 카드 끝까지</p>
+        <p class="hint"><b>코멘트 접기:</b> 같은 문법으로 기본 접기 표시 · 제목 생략 시 ‘접기’ · 미종료 시 코멘트 끝까지</p>
+        <p class="hint"><b>코멘트 줄바꿈:</b> 엔터·빈 줄·<code>&lt;br&gt;</code>를 그대로 반영 · 정돈 대상에서 제외</p>
         <p class="hint"><b>접기 제목 크기:</b> <code>[접기 ## 제목]</code> … <code>[/접기]</code> · #부터 ####까지 사용 가능</p>
         <p class="hint"><b>본문·코멘트 이미지:</b> <code>[IMG 주소]</code> · 축소 <code>[IMG 주소 @60]</code> · 캡션 <code>| 캡션</code> · 한 번 클릭 → 삭제·비율·캡션</p>
       </div>
@@ -491,7 +518,7 @@
   </details>
 
   <details class="group foldGroup bodyFold" id="paragraphSettingsGroup">
-    <summary class="group-title foldHead"><span class="bodyFoldTitle">문단 설정</span><span class="foldArrow" aria-hidden="true"></span></summary>
+    <summary class="group-title foldHead"><span class="bodyFoldTitle">문단 설정</span><span class="bodyFoldMeta" id="paragraphSettingsSummary" aria-live="polite" hidden></span><span class="foldArrow" aria-hidden="true"></span></summary>
     <div class="foldBody">
       <div class="paragraphCheckList">
         <div class="paragraphCenterLine" id="narrIndentRow">
@@ -545,7 +572,7 @@
   </details>
 
   <details class="group foldGroup bodyFold" id="nameReplaceGroup">
-    <summary class="group-title foldHead"><span class="bodyFoldTitle">이름 바꾸기</span><span class="foldArrow" aria-hidden="true"></span></summary>
+    <summary class="group-title foldHead"><span class="bodyFoldTitle">이름 바꾸기</span><span class="bodyFoldMeta" id="nameRuleSummary" aria-live="polite" hidden></span><span class="foldArrow" aria-hidden="true"></span></summary>
     <div class="foldBody">
       <p class="group-desc">원문은 그대로, 미리보기·출력의 이름과 조사만 변경</p>
       <div class="nameReplaceRow">
@@ -564,11 +591,12 @@
         </div>
       </div>
       <input type="hidden" id="nameRules" value="[]">
-      <div id="nameStatus" class="hint" aria-live="polite"></div>
+      <div id="nameStatus" class="uiStatus" aria-live="polite" role="status" data-state="info"></div>
       <div id="nameRuleList" class="keywordRuleList" aria-label="이름 바꾸기 규칙 목록"></div>
       <details class="helpFold">
         <summary>도움말</summary>
         <p class="hint">추가 버튼 또는 Enter로 규칙 추가 · 본문과 이름 입력값은 그대로 보존</p>
+        <p class="hint">규칙의 문구를 눌러 수정 · Enter 또는 다른 곳 클릭으로 적용 · Esc로 취소</p>
         <p class="hint">스위치를 끄거나 ×로 규칙을 제거하면 출력에서 원문이 다시 표시됨</p>
         <p class="hint">은/는·이/가·을/를·과/와 자동 변환 · 인물 색상 유지</p>
       </details>
@@ -576,7 +604,7 @@
   </details>
 
   <details class="group foldGroup bodyFold" id="keywordReplaceGroup">
-    <summary class="group-title foldHead"><span class="bodyFoldTitle">키워드 치환</span><span class="foldArrow" aria-hidden="true"></span></summary>
+    <summary class="group-title foldHead"><span class="bodyFoldTitle">키워드 치환</span><span class="bodyFoldMeta" id="keywordRuleSummary" aria-live="polite" hidden></span><span class="foldArrow" aria-hidden="true"></span></summary>
     <div class="foldBody">
       <p class="group-desc">원문은 그대로, 미리보기·출력에서만 치환·삭제</p>
       <select id="keywordAction" hidden aria-hidden="true" tabindex="-1"><option value="replace">치환</option><option value="delete">삭제</option></select>
@@ -595,11 +623,12 @@
         </div>
       </div>
       <input type="hidden" id="keywordRules" value="[]">
-      <div id="keywordStatus" class="hint" aria-live="polite"></div>
+      <div id="keywordStatus" class="uiStatus" aria-live="polite" role="status" data-state="info"></div>
       <div id="keywordRuleList" class="keywordRuleList" aria-label="키워드 치환 규칙 목록"></div>
       <details class="helpFold">
         <summary>도움말</summary>
         <p class="hint">추가 버튼 또는 Enter로 규칙 추가 · 본문 입력·저장은 원문 유지</p>
+        <p class="hint">규칙의 문구를 눌러 수정 · Enter 또는 다른 곳 클릭으로 적용 · Esc로 취소</p>
         <p class="hint">삭제는 빈 문자열로 처리 · 바꿀 키워드에 띄어쓰기를 입력하면 공백으로 치환</p>
         <p class="hint">여러 규칙의 결과가 같아도 허용 · 스위치를 끄거나 ×로 출력 적용 해제</p>
         <p class="hint">모든 카드 적용 · 대소문자를 구분해 입력한 문구와 정확히 일치하는 부분만 변경</p>
@@ -744,6 +773,18 @@
       <span class="foldArrow" aria-hidden="true"></span>
     </summary>
     <div class="foldBody">
+      <div class="row selectCycleRow">
+        <label for="parallelRecognitionMode">방식</label>
+        <select id="parallelRecognitionMode">
+          <option value="off">미적용</option>
+          <option value="bracket">괄호 번역</option>
+          <option value="paragraph">문단 번역</option>
+        </select>
+        <span class="selectCycleStepper" role="group" aria-label="번역 방식 이전·다음">
+          <button class="uiStepperButton" type="button" id="parallelRecognitionPrev" aria-label="이전 번역 방식" title="이전 번역 방식">‹</button>
+          <button class="uiStepperButton" type="button" id="parallelRecognitionNext" aria-label="다음 번역 방식" title="다음 번역 방식">›</button>
+        </span>
+      </div>
       <div class="row selectCycleRow" id="parallelTranslationLayoutRow">
         <label for="parallelTranslationLayout">배치</label>
         <select id="parallelTranslationLayout">
@@ -756,13 +797,9 @@
           <button class="uiStepperButton" type="button" id="parallelLayoutNext" aria-label="다음 원문 병행 설정" title="다음 원문 병행 설정">›</button>
         </span>
       </div>
-      <div class="layoutToggleRow parallelScopeRow">
-        <div class="layoutToggleLabel" id="parallelScopeLabel">적용</div>
-        <div class="layoutToggleChoices parallelScopeChoices" role="group" aria-labelledby="parallelScopeLabel">
-          <label class="layoutToggleChoice parallelScopeChoice" for="parallelDialogueOn" title="대사·속마음 원문 병행"><input type="checkbox" id="parallelDialogueOn" aria-label="대사 원문 병행"><span>대사</span></label>
-          <label class="layoutToggleChoice parallelScopeChoice" for="parallelNarrationOn" title="나레이션 끝 괄호를 원문 병행으로 표시"><input type="checkbox" id="parallelNarrationOn" aria-label="나레이션 원문 병행"><span>나레이션</span></label>
-        </div>
-      </div>
+      <!-- 기존 저장 필드 보존용. 번역 대상은 대사·나레이션에 함께 적용. -->
+      <input type="checkbox" id="parallelDialogueOn" hidden>
+      <input type="checkbox" id="parallelNarrationOn" hidden>
       <div id="parallelTranslationOptions">
         <div class="row segmentedChoiceRow">
           <label id="parallelTranslationOrderLabel">순서</label>
@@ -775,7 +812,7 @@
             <button class="uiButton" type="button" data-value="translation" aria-pressed="false">번역 우선</button>
           </span>
         </div>
-        <div class="row segmentedChoiceRow">
+        <div class="row segmentedChoiceRow" id="parallelTranslationBracketsRow">
           <label id="parallelTranslationBracketsLabel">괄호</label>
           <select id="parallelTranslationBrackets" class="segmentedChoiceSource" tabindex="-1" aria-hidden="true">
             <option value="show">괄호 표시</option>
@@ -787,12 +824,25 @@
           </span>
         </div>
       </div>
+      <details class="helpFold" id="parallelTranslationHelp">
+        <summary>도움말</summary>
+        <p class="hint" data-parallel-help="bracket"><b>입력:</b> 같은 줄에 <code>원문 (번역)</code></p>
+        <p class="hint" data-parallel-help="bracket"><b>입력 예시:</b><br><code>He waited. (그는 기다렸다.)</code><br><code>"Hello." (안녕.)</code><br><code>"Hello. (안녕.)"</code></p>
+        <p class="hint" data-parallel-help="bracket"><b>괄호 위치:</b> 대사 바깥 또는 안쪽 끝 · 나레이션 끝</p>
+        <p class="hint" data-parallel-help="bracket"><b>배치:</b> 자동: 표현 방식 기준 · 이어쓰기: 같은 줄 · 아래쓰기: 다음 줄</p>
+        <p class="hint" data-parallel-help="paragraph" hidden><b>입력:</b> 원문 한 문단 → 줄바꿈 → 번역 한 문단</p>
+        <p class="hint" data-parallel-help="paragraph" hidden><b>입력 예시:</b><br><code>He waited.</code><br><code>그는 기다렸다.</code><br><code>"Hello."</code><br><code>"안녕."</code></p>
+        <p class="hint" data-parallel-help="paragraph" hidden><b>입력 순서:</b> 카드 첫 본문 언어 기준 · 영문→한글 / 한글→영문</p>
+        <p class="hint" data-parallel-help="paragraph" hidden><b>짝 제외:</b> 같은 언어끼리 · 반대 순서 · 짝 없는 문단은 일반 출력</p>
+        <p class="hint" data-parallel-help="common"><b>표시 순서:</b> 선택한 쪽 먼저 · 입력 원문 유지 · 보조 문장은 작게·보조색</p>
+        <p class="hint" data-parallel-help="bracket"><b>개별 제외:</b> 미리보기에서 번역 구간 선택 → 병행 제외</p>
+      </details>
     </div>
   </details>
 
   <details class="group foldGroup designFold halfControls settingsForm" id="layoutDesignGroup">
     <summary class="group-title foldHead">
-      <span class="designSummaryTitle">레이아웃</span>
+      <span class="designSummaryTitle">카드 구성</span>
       <span class="designFoldMeta" id="layoutDesignSummary"></span>
       <span class="foldArrow" aria-hidden="true"></span>
     </summary>
@@ -828,7 +878,7 @@
     </select>
 
     <div class="layoutToggleRow" role="group" aria-labelledby="layoutCardOptionsLabel">
-      <span class="layoutToggleLabel" id="layoutCardOptionsLabel">카드 구성</span>
+      <span class="layoutToggleLabel" id="layoutCardOptionsLabel">카드 표현</span>
       <div class="layoutToggleChoices">
         <label class="layoutToggleChoice" title="카드 외곽선 표시 전환"><input type="checkbox" id="cardBorderOn"><span>외곽선</span></label>
         <label class="layoutToggleChoice" title="여러 카드를 하나의 배경 안에 이어서 표시"><input type="checkbox" id="cardLayoutUnifiedOn"><span>이어보기</span></label>
@@ -839,7 +889,7 @@
       <div class="layoutToggleChoices">
         <label class="layoutToggleChoice" title="카드 제목에 ✦ 장식을 표시"><input type="checkbox" id="foldTitleDecorationOn"><span>제목 장식</span></label>
         <label class="layoutToggleChoice" title="카드 제목과 내부 접기의 제목 아래에 구분선을 표시"><input type="checkbox" id="foldDividerOn"><span>구분선</span></label>
-        <label class="layoutToggleChoice" title="빈 접기 카드에 위에서부터 1, 2, 3 표시"><input type="checkbox" id="foldTitleAutoNumber"><span>자동 번호</span></label>
+        <label class="layoutToggleChoice" title="빈 접기 카드 제목에 위에서부터 번호 표시"><input type="checkbox" id="foldTitleAutoNumber"><span>자동 번호</span></label>
       </div>
     </div>
 
@@ -889,8 +939,8 @@
                 <div class="typeSectionLabel designSectionLabel">본문 여백</div>
                 <button type="button" class="profileResetIconBtn advancedOptionResetBtn" id="cardInteriorResetBtn" data-reset-group="cardInterior" aria-label="본문 여백 초기화" title="본문 여백 초기화">↺</button>
               </div>
-              <div class="row"><label for="cardBodyTopSpace">본문 위 여백</label><input type="range" id="cardBodyTopSpace" min="0" max="40" step="2"><span class="rangeEditor"><input type="text" inputmode="numeric" class="rangeval" id="cardBodyTopSpaceVal" data-range="cardBodyTopSpace" aria-label="각 카드 본문 첫 줄 위 추가 여백 직접 입력"><span class="rangeUnit">px</span></span></div>
-              <div class="row"><label for="cardBodyBottomSpace">본문 아래 여백</label><input type="range" id="cardBodyBottomSpace" min="-28" max="40" step="2"><span class="rangeEditor"><input type="text" inputmode="numeric" class="rangeval" id="cardBodyBottomSpaceVal" data-range="cardBodyBottomSpace" aria-label="각 카드 본문 아래 여백 조절값 직접 입력"><span class="rangeUnit">px</span></span></div>
+              <div class="row"><label for="cardBodyTopSpace">본문 위 여백</label><input type="range" id="cardBodyTopSpace" min="-44" max="40" step="2"><span class="rangeEditor"><input type="text" inputmode="numeric" class="rangeval" id="cardBodyTopSpaceVal" data-range="cardBodyTopSpace" aria-label="각 카드 본문 첫 줄 위 여백 조절값 직접 입력"><span class="rangeUnit">px</span></span></div>
+              <div class="row"><label for="cardBodyBottomSpace">본문 아래 여백</label><input type="range" id="cardBodyBottomSpace" min="-44" max="40" step="2"><span class="rangeEditor"><input type="text" inputmode="numeric" class="rangeval" id="cardBodyBottomSpaceVal" data-range="cardBodyBottomSpace" aria-label="각 카드 본문 아래 여백 조절값 직접 입력"><span class="rangeUnit">px</span></span></div>
               <div class="row"><label for="cardInlinePadding">좌우 안쪽 여백</label><input type="range" id="cardInlinePadding" min="0" max="66" step="1"><span class="rangeEditor"><input type="text" inputmode="numeric" class="rangeval" id="cardInlinePaddingVal" data-range="cardInlinePadding" aria-label="카드 좌우 여백 조절값 직접 입력"><span class="rangeUnit">px</span></span></div>
               <div class="row advancedLayoutOnlyRow" id="unifiedBottomSpaceRow"><label for="unifiedBottomSpace">이어보기 끝</label><input type="range" id="unifiedBottomSpace" min="0" max="60" step="2"><span class="rangeEditor"><input type="text" inputmode="numeric" class="rangeval" id="unifiedBottomSpaceVal" data-range="unifiedBottomSpace" aria-label="이어보기 마지막 카드 안쪽 끝 여백 직접 입력"><span class="rangeUnit">px</span></span></div>
           </div>
@@ -1149,7 +1199,7 @@
       <button type="button" class="secondary btnSecondary uiButton" id="savePresetBtn" disabled>새 프리셋으로 저장</button>
       <button type="button" class="secondary btnSecondary uiButton" id="overwritePresetBtn">변경사항 저장</button>
     </div>
-    <div id="presetStatus" class="hint" aria-live="polite"></div>
+    <div id="presetStatus" class="uiStatus" aria-live="polite" role="status" data-state="info"></div>
     </div>
   </details>
 
@@ -1162,7 +1212,7 @@
         <button type="button" class="secondary btnSecondary uiButton" id="importPresetBtn" style="flex:1;">불러오기</button>
         <input type="file" id="importPresetFile" accept="application/json" style="display:none;">
       </div>
-      <div id="importStatus" class="hint" aria-live="polite"></div>
+      <div id="importStatus" class="uiStatus" aria-live="polite" role="status" data-state="info"></div>
     </div>
   </details>
 
@@ -1217,7 +1267,7 @@
       <button type="button" class="secondary btnSecondary uiButton" id="importSlotsBtn" style="flex:1;">파일 가져오기</button>
       <input type="file" id="importSlotsFile" accept=".json,.txt,application/json,text/plain" style="display:none;">
     </div>
-    <div id="slotImportStatus" class="hint" aria-live="polite"></div>
+    <div id="slotImportStatus" class="uiStatus" aria-live="polite" role="status" data-state="info"></div>
     <div class="archiveResetRow">
       <button type="button" class="btnDanger uiButton" id="resetCurrentWorkBtn" title="본문·표지·이미지·이름은 비우고 디자인·테마는 기본값으로 되돌림 (보관함·내 프리셋 유지)">현재 작업 전체 초기화</button>
     </div>
@@ -1252,17 +1302,17 @@
       <div id="preflightList" class="preflightList"></div>
     </div>
     <button type="button" class="btnPrimary uiCopyButton" id="copyBtn">HTML 복사하기</button>
-    <div id="copyStatus" aria-live="polite"></div>
+    <div id="copyStatus" aria-live="polite" class="uiStatus" role="status" data-state="info"></div>
     <div class="presetRow htmlFileRow">
-      <button type="button" class="secondary btnSecondary uiButton" id="downloadBtn" style="flex:1;">HTML 내보내기</button>
+      <button type="button" class="secondary btnSecondary uiButton" id="downloadBtn" style="flex:1;">HTML 저장하기</button>
       <button type="button" class="secondary btnSecondary uiButton" id="restoreHtmlBtn" style="flex:1;">HTML 불러오기</button>
       <input type="file" id="restoreHtmlFile" accept="text/html,.html,.htm" style="display:none;">
     </div>
-    <div id="restoreHtmlStatus" class="hint" aria-live="polite"></div>
+    <div id="restoreHtmlStatus" class="uiStatus" aria-live="polite" role="status" data-state="info"></div>
     <details class="helpFold outputAdvanced" id="outputAdvanced">
       <summary>코드 직접 보기</summary>
       <div id="codeWrap" class="open">
-        <button class="uiButton" type="button" id="codeFsBtn" aria-label="코드를 전체 화면으로 보기" title="코드를 전체 화면으로 보기">⛶</button>
+        <button class="uiButton" type="button" id="codeFsBtn" aria-label="코드를 전체 화면으로 보기" title="코드를 전체 화면으로 보기"><svg class="fullscreenIcon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 2H2v4 M10 2h4v4 M14 10v4h-4 M6 14H2v-4"/></svg></button>
         <textarea id="codeBox" aria-label="생성된 HTML 코드" readonly spellcheck="false"></textarea>
       </div>
     </details>
@@ -1306,7 +1356,8 @@
           <button type="button" class="previewStyleToggle" id="previewCollapseAllBtn" aria-controls="preview" title="미리보기 접기 영역 모두 접기" disabled>모두 접기</button>
         </span>
       </span>
-      <span class="previewTools">
+      <button type="button" id="previewOptionsBtn" class="previewOptionsBtn" aria-label="미리보기 설정" aria-expanded="false" aria-controls="previewOptionsPanel" title="미리보기 설정">⋯</button>
+      <span class="previewTools" id="previewOptionsPanel" role="group" aria-label="미리보기 설정">
         <span class="previewStyleControls">
           <button type="button" class="previewStyleToggle" id="previewProfileBtn" aria-pressed="false" title="프로필 표시">프로필</button>
           <button type="button" class="previewStyleToggle" id="previewCreditBtn" aria-pressed="false" title="크레딧 표시">크레딧</button>
@@ -1332,8 +1383,8 @@
             </span>
           </span>
           <span class="previewActionControls">
-            <button type="button" class="layoutMirrorBtn" id="layoutMirrorBtn" aria-pressed="false" title="설정과 미리보기 좌우 반전">⇄</button>
-            <button type="button" class="previewFullscreenBtn" id="previewFullscreenBtn" aria-pressed="false" title="전체화면 미리보기">⛶</button>
+            <button type="button" class="layoutMirrorBtn" id="layoutMirrorBtn" aria-pressed="false" title="설정과 미리보기 좌우 반전">⇄<span class="previewOptionLabel">좌우 반전</span></button>
+            <button type="button" class="previewFullscreenBtn" id="previewFullscreenBtn" aria-pressed="false" title="전체화면 미리보기"><svg class="fullscreenIcon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 2H2v4 M10 2h4v4 M14 10v4h-4 M6 14H2v-4"/></svg><span class="previewOptionLabel">전체 화면</span></button>
           </span>
         </span>
       </span>
@@ -1368,9 +1419,15 @@
   </div>
   <label class="previewSyncFloat" id="previewSyncFloat" title="위치 연동 켜짐">
     <input type="checkbox" id="positionSyncOn" checked aria-label="위치 연동 켜짐">
-    <span class="previewSyncIcon" aria-hidden="true">↕</span>
+    <span class="previewSyncIcon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><path d="M10 2v16 M6.5 5.5 10 2 13.5 5.5 M6.5 14.5 10 18 13.5 14.5"/></svg></span>
     <span class="previewSyncText" id="previewSyncText">위치 연동 켜짐</span>
   </label>
+  <button type="button" class="mobilePanelSwitch" id="mobilePanelSwitch" data-target="preview" aria-controls="previewArea" aria-label="미리보기로 이동" hidden>
+    <span class="mobilePanelIcon" aria-hidden="true">
+      <svg class="mobilePreviewIcon" viewBox="0 0 20 20" focusable="false"><path d="M10 3v14 M5 12l5 5 5-5"/></svg>
+      <svg class="mobileEditIcon" viewBox="0 0 20 20" focusable="false"><path d="M10 17V3 M5 8l5-5 5 5"/></svg>
+    </span>
+  </button>
 </div>
 
 <div id="codeOverlay" aria-hidden="true">
@@ -1378,7 +1435,7 @@
     <div id="codeHead">
       <span class="cTitle" id="codeDialogTitle">HTML 코드</span>
       <div class="cActions">
-        <span id="codeFsStatus" class="hint" style="margin:0 6px 0 0; align-self:center;"></span>
+        <span id="codeFsStatus" class="uiStatus" style="margin:0 6px 0 0; align-self:center;" role="status" data-state="info" aria-live="polite"></span>
         <button type="button" id="codeFsCopyBtn">복사</button>
         <button type="button" id="codeFsCloseBtn" aria-label="닫기" title="닫기">✕</button>
       </div>
@@ -1494,17 +1551,17 @@
 </div>
 
 <script src="../speaker-colors.js" defer></script>
-<script src="./state.js?v=1.9.0-studio-1" defer></script>
-<script src="./parser.js?v=1.9.0-studio-1" defer></script>
-<script src="./renderer.js?v=1.9.0-studio-1" defer></script>
-<script src="./ui-source.js?v=1.9.0-studio-1" defer></script>
-<script src="./ui-editor.js?v=1.9.0-studio-1" defer></script>
-<script src="./ui-preview-edit.js?v=1.9.0-studio-1" defer></script>
-<script src="./ui-preview-view.js?v=1.9.0-studio-1" defer></script>
-<script src="./ui-library.js?v=1.9.0-studio-1" defer></script>
-<script src="./ui.js?v=1.9.0-studio-1" defer></script>
-<script src="./storage.js?v=1.9.0-studio-1" defer></script>
-<script src="./app.js?v=1.9.0-studio-1" defer></script>
+<script src="./state.js?v=076b27d4a373" defer></script>
+<script src="./parser.js?v=94e71bbecd3f" defer></script>
+<script src="./renderer.js?v=d66ca643f1f4" defer></script>
+<script src="./ui-source.js?v=646b610f8258" defer></script>
+<script src="./ui-editor.js?v=afa6c062c09f" defer></script>
+<script src="./ui-preview-edit.js?v=7a4a4fa4103d" defer></script>
+<script src="./ui-preview-view.js?v=8ee4eae855e4" defer></script>
+<script src="./ui-library.js?v=631f41e68a62" defer></script>
+<script src="./ui.js?v=3cc05c9accab" defer></script>
+<script src="./storage.js?v=989db9fcce72" defer></script>
+<script src="./app.js?v=2a0da0be180a" defer></script>
 
 </body>
 </html>

@@ -13,6 +13,9 @@ let draftBaseUpdatedAt = 0;
 
 let draftReadRaw;
 
+// 복구까지 실패한 중간 화면은 정상 초안을 덮어쓰지 않는다.
+let workRestoreBlocked = false;
+
 function storedDraftUpdatedAt(){
   try { return MosaicStorage.draftUpdatedAtFromRaw(MosaicStorage.readDraftRaw()); }
   catch(e){ return 0; }
@@ -35,6 +38,10 @@ function scheduleDraftSave(){
 function saveDraft(force = true){
   clearTimeout(draftSaveTimer);
   draftSaveTimer = null;
+  if(workRestoreBlocked){
+    MosaicUI.setDraftStatus('복원 실패 · 저장 중지', 'error');
+    return false;
+  }
   if(!force && !draftDirty) return true;
   try {
     const currentRaw = MosaicStorage.readDraftRaw();
@@ -68,17 +75,22 @@ function saveDraft(force = true){
   }
 }
 
+function saveDraftBeforeLeaving(){
+  try { MosaicUI.preview.commitActiveEdit({forceComposition:true}); }
+  catch(e){
+    draftDirty = true;
+    MosaicUI.setDraftStatus('저장 실패', 'error');
+    return false;
+  }
+  return saveDraft(false);
+}
+
 function restoreDraft(){
   draftReadRaw = undefined;
   try {
     const raw = MosaicStorage.readDraftRaw();
     if(raw === null){ draftReadRaw = null; return 'empty'; }
     const d = JSON.parse(raw);
-    if(MosaicStorage.isRetiredDefaultDraft(d)){
-      MosaicStorage.removeDraftRaw();
-      draftReadRaw = null;
-      return 'empty';
-    }
     const plan = MosaicStorage.prepareDraftRestore(d);
     if(!plan) throw new Error('invalid draft');
     const before = {...MosaicUI.captureDraftUiState(), updatedAt:draftBaseUpdatedAt, dirty:draftDirty};
@@ -116,7 +128,7 @@ function discardUndoSnapshot(){
 
 function snapshotCards(){
   // 막 끝난 디자인 조절이 뒤늦게 끼어들지 않도록 작업 경계를 확정한다.
-  clearTimeout(styleCommitTimer);
+  cancelStyleHistoryCommit();
   undoSnapshot = captureActionState('작업 전');
 }
 
@@ -126,7 +138,21 @@ function styleStateEqual(a, b){
 }
 
 function cloneHistoryValue(value){
-  return JSON.parse(JSON.stringify(value));
+  // 작업 원본은 문자열·불리언·숫자·배열·일반 객체다. 변경 가능한 묶음만
+  // 복제하고 불변 문자열은 공유해 긴 본문을 JSON으로 재인코딩하지 않는다.
+  if(Array.isArray(value)) return value.map(cloneHistoryValue);
+  if(value && typeof value === 'object'){
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneHistoryValue(item)]));
+  }
+  return value;
+}
+
+function historyValueEqual(a, b){
+  if(a === b) return true;
+  if(!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a), otherKeys = Object.keys(b);
+  return keys.length === otherKeys.length
+    && keys.every((key, index) => key === otherKeys[index] && historyValueEqual(a[key], b[key]));
 }
 
 function captureActionState(label){
@@ -142,7 +168,7 @@ function captureActionState(label){
 function actionStateEqual(a, b){
   if(!a || !b) return false;
   return styleStateEqual(a.style, b.style)
-    && JSON.stringify(a.work) === JSON.stringify(b.work);
+    && historyValueEqual(a.work, b.work);
 }
 
 function pushActionState(state, label){
@@ -186,8 +212,13 @@ function recordCompletedAction(label){
 // 디자인 변경도 통합 기록에 넣되, 그동안 타이핑한 본문은 현재 상태로 보존한다.
 // 슬라이더·색상 드래그는 짧게 묶어 한 단계로 기록한다.
 function commitStyleHistory(immediate){
-  clearTimeout(styleCommitTimer);
+  cancelStyleHistoryCommit();
   const doCommit = () => {
+    if(MosaicUI.editing.isComposing()){
+      styleCommitTimer = setTimeout(doCommit, 350);
+      return;
+    }
+    styleCommitTimer = null;
     const after = captureActionState('디자인 변경');
     if(actionIndex < 0){ pushActionState(after, '초기 상태'); return; }
     const current = actionHistory[actionIndex];
@@ -207,19 +238,30 @@ function commitStyleHistory(immediate){
 }
 
 function goActionHistory(delta){
+  // 조합 중에는 원문·포커스를 교체하지 않는다. 미확정 직접 편집은 먼저
+  // 평소 확정 경로로 기록해야 이번 편집부터 한 단계씩 되돌릴 수 있다.
+  if(MosaicUI.editing.isComposing()) return;
+  // 슬라이더의 묶음 기록이 아직 대기 중이면 먼저 확정한다. 빠르게 되돌려도
+  // 디자인보다 앞선 카드 작업을 건너뛰어 취소하지 않게 한다.
+  if(styleCommitTimer !== null) commitStyleHistory(true);
+  if(!MosaicUI.editing.commitActive()) return;
   const target = actionIndex + delta;
   if(target < 0 || target >= actionHistory.length) return;
-  actionIndex = target;
-  const state = actionHistory[actionIndex];
-  undoSnapshot = null;
-  imageHistorySession = null;
-  MosaicUI.feedback.dismiss();
-  replaceWork({
-    ...cloneHistoryValue(state.work),
-    style: cloneHistoryValue(state.style),
-    editorIds: state.editorIds
-  }, {resetTheme:true});
-  updateHistoryButtons();
+  const state = actionHistory[target];
+  try {
+    const saved = replaceWork({
+      ...cloneHistoryValue(state.work),
+      style: cloneHistoryValue(state.style),
+      editorIds: state.editorIds
+    }, {resetTheme:true});
+    // 화면 적용에 성공한 뒤에만 기록 위치를 이동한다. 저장 실패 시에도
+    // 현재 화면은 적용된 작업이므로 기록 위치와 화면을 일치시킨다.
+    actionIndex = target;
+    undoSnapshot = null;
+    imageHistorySession = null;
+    MosaicUI.feedback.dismiss();
+    return saved;
+  } finally { updateHistoryButtons(); }
 }
 
 // 되돌린 상태에서 새 편집이 시작되면 기존 redo 분기는 더 이상 안전하지 않다.
@@ -345,7 +387,7 @@ const layoutMirrorBtn = document.getElementById('layoutMirrorBtn');
 
 function isDesktopLayoutMirrored(){
   return document.body.classList.contains('layoutMirrored')
-    && window.matchMedia('(min-width: 681px)').matches;
+    && window.matchMedia('(min-width: 621px)').matches;
 }
 
 function syncLayoutMirrorUi(){
@@ -386,44 +428,126 @@ const SIDEBAR_DEFAULT = 460;
 const SIDEBAR_MIN = 340;
 
 const SIDEBAR_MAX = 760;
+const PREVIEW_MIN_WIDTH = 320;
+let preferredSidebarWidth = SIDEBAR_DEFAULT;
+
+function sidebarViewportWidth(){
+  return document.documentElement.clientWidth || window.innerWidth;
+}
+
+function sidebarMaxWidth(){
+  if(!window.matchMedia('(min-width: 621px)').matches) return SIDEBAR_MAX;
+  return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, sidebarViewportWidth() - PREVIEW_MIN_WIDTH));
+}
 
 function setSidebarWidth(px, save){
-  const w = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(px)));
+  const requested = Number.isFinite(Number(px)) ? Math.round(Number(px)) : SIDEBAR_DEFAULT;
+  preferredSidebarWidth = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, requested));
+  const w = Math.min(preferredSidebarWidth, sidebarMaxWidth());
   document.documentElement.style.setProperty('--sidebar-w', w + 'px');
   const handle = document.getElementById('sidebarResizer');
   if(handle){
     handle.setAttribute('aria-valuemin', String(SIDEBAR_MIN));
-    handle.setAttribute('aria-valuemax', String(SIDEBAR_MAX));
+    handle.setAttribute('aria-valuemax', String(sidebarMaxWidth()));
     handle.setAttribute('aria-valuenow', String(w));
   }
   if(save){ try { localStorage.setItem(SIDEBAR_KEY, String(w)); } catch(e){} }
 }
 
 // ---------- 보관함 오버레이 ----------
+let archiveScrollLock = null;
+let archiveScrollRestoreFrame = null;
+
+function workspaceUsesPageScroll(){
+  return window.matchMedia('(max-width: 620px)').matches;
+}
+
+function syncArchiveScrollLock(){
+  const body = document.body;
+  const lock = !document.getElementById('archiveDrawer').hidden && workspaceUsesPageScroll();
+  const properties = ['--archive-scroll-top','--archive-scroll-left'];
+  if(lock && !archiveScrollLock){
+    if(archiveScrollRestoreFrame !== null) cancelAnimationFrame(archiveScrollRestoreFrame);
+    archiveScrollRestoreFrame = null;
+    archiveScrollLock = {x:window.scrollX,y:window.scrollY,
+      previous:properties.map(name => [body.style.getPropertyValue(name),body.style.getPropertyPriority(name)])};
+    body.style.setProperty(properties[0], -archiveScrollLock.y + 'px');
+    body.style.setProperty(properties[1], -archiveScrollLock.x + 'px');
+    body.classList.add('archiveScrollLocked');
+    document.documentElement.classList.add('archiveScrollLocked');
+  } else if(!lock && archiveScrollLock){
+    const previous = archiveScrollLock;
+    archiveScrollLock = null;
+    body.classList.remove('archiveScrollLocked');
+    document.documentElement.classList.remove('archiveScrollLocked');
+    properties.forEach((name,index) => {
+      const [value,priority] = previous.previous[index];
+      if(value) body.style.setProperty(name,value,priority);
+      else body.style.removeProperty(name);
+    });
+    const restore = () => window.scrollTo({left:previous.x,top:previous.y,behavior:'auto'});
+    restore();
+    // 고정 해제와 버튼 포커스 처리가 끝난 다음에도 같은 위치를 유지한다.
+    archiveScrollRestoreFrame = requestAnimationFrame(() => {
+      archiveScrollRestoreFrame = null;
+      if(document.getElementById('archiveDrawer').hidden && workspaceUsesPageScroll()
+        && !body.classList.contains('fsLock') && !body.classList.contains('previewFullscreen')) restore();
+    });
+  }
+}
+
 function setArchiveDrawerOpen(open){
   const drawer = document.getElementById('archiveDrawer');
   const button = document.getElementById('archiveOpenBtn');
   drawer.hidden = !open;
   drawer.setAttribute('aria-hidden', String(!open));
   button.setAttribute('aria-expanded', String(open));
+  syncArchiveScrollLock();
   if(open){
     MosaicUI.renderSlotList();
-    requestAnimationFrame(() => document.getElementById('archiveCloseBtn').focus());
+    requestAnimationFrame(() => {
+      if(!drawer.hidden) document.getElementById('archiveCloseBtn').focus({preventScroll:true});
+    });
   }else{
     MosaicUI.closeSlotExportMenu();
-    button.focus();
+    button.focus({preventScroll:true});
   }
 }
 
 // ---------- 탭 전환 ----------
 // 탭별 스크롤 위치를 기억해서, 오갈 때 보던 자리로 돌아오게 함.
-// 사이드바 스크롤을 상시 추적해두면, 버튼 클릭으로 브라우저가 스크롤을 건드려도
+// 화면 배치에 맞는 스크롤을 추적해두면, 버튼 클릭으로 브라우저가 스크롤을 건드려도
 // 마지막으로 사용자가 보고 있던 위치가 남는다.
-const tabScroll = {};
+const tabScroll = {page:Object.create(null),sidebar:Object.create(null)};
 
-let activeTabId = 'tabCover';
+let activeTabId = document.querySelector('.tabBtn.active')?.dataset.tab || 'tabBody';
 
 let tabSwitching = false;
+
+function tabScrollOwner(){
+  return workspaceUsesPageScroll() ? 'page' : 'sidebar';
+}
+
+function rememberTabScroll(){
+  if(tabSwitching || !document.getElementById('archiveDrawer').hidden) return;
+  const owner = tabScrollOwner();
+  tabScroll[owner][activeTabId] = owner === 'page'
+    ? window.scrollY : document.getElementById('sidebar').scrollTop;
+}
+
+function restoreTabScroll(){
+  const owner = tabScrollOwner();
+  const target = tabScroll[owner][activeTabId] || 0;
+  const sidebar = document.getElementById('sidebar');
+  if(owner === 'sidebar'){
+    sidebar.scrollTop = target;
+    return;
+  }
+  // 짧은 탭으로 바꿔도 설정 영역이 화면 위로 사라져 미리보기에 남지 않게 한다.
+  const bottom = window.scrollY + sidebar.getBoundingClientRect().bottom;
+  const max = Math.max(0, bottom - window.innerHeight);
+  window.scrollTo({top:Math.min(target,max),left:window.scrollX,behavior:'auto'});
+}
 
 // ---------- 본문 글자수/문단수/읽기시간 카운터 ----------
 function updateCounter(allCards = MosaicUI.cards.all(), settings = MosaicUI.getSettings()){
@@ -472,9 +596,8 @@ function updateCounter(allCards = MosaicUI.cards.all(), settings = MosaicUI.getS
       dlgC += MosaicParser.stripMarkers(body.slice(1, -1)).replace(/\s/g, '').length;
     }else{
       const plainLength = MosaicParser.stripMarkers(body).replace(/\s/g, '').length;
-      const re = new RegExp(MosaicUI.FMT_RE.emphasis.source, 'g');
-      let match, emphasized = 0;
-      while((match = re.exec(body)) !== null){
+      let emphasized = 0;
+      for(const match of MosaicParser.formatMatches('emphasis', body)){
         emphasized += MosaicParser.stripMarkers(MosaicParser.formatMatchContent('emphasis', match)).replace(/\s/g, '').length;
       }
       emphasisC += emphasized;
@@ -546,7 +669,7 @@ let codePrevFocus = null;
 
 function openCodeFullscreen(){
   const area = document.getElementById('codeFsArea');
-  area.value = document.getElementById('codeBox').value;
+  area.value = MosaicUI.generateHTML();
   codePrevFocus = document.activeElement;
   const overlay = document.getElementById('codeOverlay');
   overlay.style.display = 'block';
@@ -924,7 +1047,10 @@ function basicPreflightIssues(){
       issues.push({ severity:'error', message:`${blockLabel}의 굵게 문법이 닫히지 않았습니다.`, cardIndex, lineIndex:0 });
     }
     const withoutStrong = card.body.replace(/__/g, '');
-    const emphasisMarkers = (withoutStrong.match(/(?<!\\)\*/g) || []).length;
+    let emphasisMarkers = 0;
+    for(let i = 0; i < withoutStrong.length; i++){
+      if(withoutStrong[i] === '*' && withoutStrong[i - 1] !== '\\') emphasisMarkers++;
+    }
     if(emphasisMarkers % 2){
       issues.push({ severity:'error', message:`${blockLabel}의 강조(*) 문법이 닫히지 않았습니다.`, cardIndex, lineIndex:0 });
     }
@@ -1128,9 +1254,38 @@ const changes = Object.freeze({
 // HTML·보관함·작업 히스토리는 같은 적용 → 선택 상태 정리 → 완료 순서를 쓴다.
 // applyState는 DOM 복원만, 이 명령은 그 결과의 렌더와 저장까지 책임진다.
 function replaceWork(data, {resetTheme = false} = {}){
-  MosaicUI.work.applyState(data);
-  if(resetTheme) MosaicUI.resetThemeSelection();
-  return changes.committedChange();
+  const before = captureActionState('복원 전');
+  const context = MosaicUI.work.captureRestoreContext();
+  const previousDirty = draftDirty;
+  const pendingSave = draftSaveTimer !== null;
+  const previousBlocked = workRestoreBlocked;
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = null;
+  try {
+    MosaicUI.work.applyState(data);
+    MosaicUI.preview.renderWithCount();
+    if(resetTheme) MosaicUI.resetThemeSelection();
+  } catch(error){
+    workRestoreBlocked = true;
+    undoSnapshot = null;
+    try {
+      MosaicUI.work.applyState({...before.work, style:before.style, editorIds:before.editorIds});
+      MosaicUI.preview.renderWithCount();
+      MosaicUI.work.restoreContext(context);
+      workRestoreBlocked = previousBlocked;
+      draftDirty = previousDirty;
+      if(pendingSave && !workRestoreBlocked) scheduleDraftSave();
+    } catch(rollbackError){
+      draftDirty = true;
+      MosaicUI.setDraftStatus('복원 실패 · 저장 중지', 'error');
+      throw new Error('작업 복원과 이전 화면 복구에 실패했습니다. 초안을 덮어쓰지 않도록 자동저장을 중지했습니다. ' + rollbackError.message);
+    }
+    throw new Error('작업을 불러오지 못해 이전 작업으로 되돌렸습니다. ' + error.message);
+  }
+  workRestoreBlocked = false;
+  // 저장 실패는 화면 적용 실패와 구분한다. 편집 가능한 새 작업을 유지하고
+  // 기존 저장 실패·충돌 표시와 재시도 경로를 사용한다.
+  return saveDraft();
 }
 
 function cancelStyleHistoryCommit(){ clearTimeout(styleCommitTimer); styleCommitTimer = null; }
@@ -1158,12 +1313,98 @@ updateHistoryButtons
 });
 MosaicUI.configure(commands);
 MosaicUI.init();
-function bindApplicationEvents(){
+let copyOutputRequest = 0;
+function copyOutputHTML(){
+  const request = ++copyOutputRequest;
+  const status = document.getElementById('copyStatus');
+  MosaicUI.feedback.status(status, '복사 중…', 'pending');
+  let html;
+  try {
+    html = MosaicUI.generateHTML();
+    if(document.getElementById('copyWithOuterBreaks').checked){
+      html = '<br>' + html + '<br>';
+    }
+  } catch(e){
+    MosaicUI.feedback.status(status, 'HTML 생성 중 오류: ' + e.message, 'error');
+    return;
+  }
+  const ok = () => {
+    if(request !== copyOutputRequest) return;
+    MosaicUI.feedback.status(status, '복사 완료. 아카라이브 에디터에 붙여넣기.', 'success', 3000);
+  };
 
+  // 임시 입력 요소를 이용해 복사하므로 미리보기·편집 원문·코드 보기는 바뀌지 않음.
+  // 로컬 파일(file://)에서도 동작하는 동기 방식을 먼저 쓰고, 실패하면 클립보드 API를 시도함.
+  try {
+    const temp = document.createElement('textarea');
+    temp.value = html;
+    temp.setAttribute('readonly', '');
+    temp.style.position = 'fixed';
+    temp.style.left = '-9999px';
+    temp.style.opacity = '0';
+    document.body.appendChild(temp);
+    temp.select();
+    temp.setSelectionRange(0, temp.value.length);
+    let done = false;
+    try { done = document.execCommand('copy'); } catch(e){ done = false; }
+    document.body.removeChild(temp);
+    if(done){
+      if(window.getSelection) window.getSelection().removeAllRanges();
+      ok();
+      return;
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(html).then(() => {
+        ok();
+      }).catch(() => {
+        if(request === copyOutputRequest) MosaicUI.feedback.status(status, '자동 복사가 차단됐습니다. 브라우저의 클립보드 권한을 확인해 주세요.', 'error');
+      });
+    } else {
+      if(request === copyOutputRequest) MosaicUI.feedback.status(status, '자동 복사가 차단됐습니다. 브라우저의 클립보드 권한을 확인해 주세요.', 'error');
+    }
+  } catch(e){
+    if(request === copyOutputRequest) MosaicUI.feedback.status(status, '복사 중 오류: ' + e.message, 'error');
+  }
 
-// 짧은 저장 지연 중 창을 닫아도 마지막 입력이 빠지지 않게 함.
+}
+
+function bindStoredFoldEvents(selector, prefix){
+  document.querySelectorAll(selector).forEach(el => {
+    const key=prefix+':'+el.id;
+    try {
+      const saved=localStorage.getItem(key);
+      if(saved==='open')el.setAttribute('open','');
+      else if(saved==='closed')el.removeAttribute('open');
+    } catch(error){}
+    el.addEventListener('toggle',()=>{
+      try {localStorage.setItem(key,el.open?'open':'closed');} catch(error){}
+    });
+  });
+}
+
+function setFullscreenPreviewWidth(mobile){
+  const cardWidth=parseInt(document.getElementById('cardWidth').value,10)||750;
+  document.getElementById('previewWrap').style.maxWidth=mobile?'380px':cardWidth+'px';
+  for(const [id,active] of [['widthDesktopBtn',!mobile],['widthMobileBtn',mobile]]){
+    const button=document.getElementById(id);
+    button.classList.toggle('active',active);
+    button.setAttribute('aria-pressed',String(active));
+  }
+  MosaicUI.preview.syncToolbarLabel();
+  requestAnimationFrame(()=>{
+    MosaicUI.preview.syncCommentOutset();
+    MosaicUI.preview.layoutFloatingButtons();
+  });
+}
+
+function bindDraftEvents(){
+// 모바일 앱 전환은 beforeunload 없이 종료될 수 있다. 숨겨질 때 먼저 보존한다.
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState === 'hidden') saveDraftBeforeLeaving();
+});
+window.addEventListener('pagehide', saveDraftBeforeLeaving);
 window.addEventListener('beforeunload', event => {
-  if(!(draftDirty || draftSaveTimer) || saveDraft(false)) return;
+  if(saveDraftBeforeLeaving()) return;
   // 충돌·저장소 오류로 현재 작업을 보존하지 못했으면 브라우저의 기본 이탈 확인을 띄운다.
   event.preventDefault();
   event.returnValue = '';
@@ -1187,7 +1428,9 @@ document.getElementById('draftConflictBtn').addEventListener('click', () => {
     saveDraft(true);
   }catch(e){ MosaicUI.setDraftStatus('저장 실패', 'error'); }
 });
+}
 
+function bindActionHistoryEvents(){
 document.getElementById('undoStyleBtn').addEventListener('click', () => goActionHistory(-1));
 
 document.getElementById('redoStyleBtn').addEventListener('click', () => goActionHistory(1));
@@ -1251,7 +1494,9 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   goActionHistory(e.shiftKey ? 1 : -1);
 });
+}
 
+function bindEditorShortcutEvents(){
 document.addEventListener('keydown', (e) => {
   if(e.isComposing || e.keyCode === 229) return;
   if(!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -1292,30 +1537,11 @@ document.addEventListener('keydown', (e) => {
     }
   }
 });
+}
 
-document.querySelectorAll('details.foldGroup').forEach(el => {
-  const key = FOLD_KEY + ':' + el.id;
-  try {
-    const saved = localStorage.getItem(key);
-    if(saved === 'open') el.setAttribute('open', '');
-    else if(saved === 'closed') el.removeAttribute('open');
-  } catch(e){}
-  el.addEventListener('toggle', () => {
-    try { localStorage.setItem(key, el.open ? 'open' : 'closed'); } catch(e){}
-  });
-});
-
-document.querySelectorAll('details.typographySubsection').forEach(el => {
-  const key = TYPOGRAPHY_SUBSECTION_KEY + ':' + el.id;
-  try {
-    const saved = localStorage.getItem(key);
-    if(saved === 'open') el.setAttribute('open', '');
-    else if(saved === 'closed') el.removeAttribute('open');
-  } catch(e){}
-  el.addEventListener('toggle', () => {
-    try { localStorage.setItem(key, el.open ? 'open' : 'closed'); } catch(e){}
-  });
-});
+function bindPanelPreferenceEvents(){
+bindStoredFoldEvents('details.foldGroup',FOLD_KEY);
+bindStoredFoldEvents('details.typographySubsection',TYPOGRAPHY_SUBSECTION_KEY);
 
 setUiNightMode(document.documentElement.classList.contains('uiNight'), false);
 
@@ -1349,15 +1575,19 @@ try { setLayoutMirrored(localStorage.getItem(LAYOUT_MIRROR_KEY) === 'on', false)
 catch(e){ setLayoutMirrored(false, false); }
 
 layoutMirrorBtn.addEventListener('click', () => {
-  if(!window.matchMedia('(min-width: 681px)').matches) return;
+  if(!window.matchMedia('(min-width: 621px)').matches) return;
   setLayoutMirrored(!document.body.classList.contains('layoutMirrored'), true);
 });
+}
 
+function bindSidebarResizeEvents(){
 (function initSidebarWidth(){
   let saved = SIDEBAR_DEFAULT;
   try { const v = parseInt(localStorage.getItem(SIDEBAR_KEY), 10); if(v) saved = v; } catch(e){}
   setSidebarWidth(saved, false);
 })();
+
+window.addEventListener('resize', () => setSidebarWidth(preferredSidebarWidth, false));
 
 (function initSidebarResizer(){
   const bar = document.getElementById('sidebarResizer');
@@ -1371,11 +1601,14 @@ layoutMirrorBtn.addEventListener('click', () => {
     activePointerId = null;
     bar.classList.remove('dragging');
     document.body.classList.remove('resizingSidebar');
-    const w = parseInt(getComputedStyle(document.getElementById('sidebar')).width, 10);
-    setSidebarWidth(w, true);
+    if(window.matchMedia('(min-width: 621px)').matches){
+      const w = parseInt(getComputedStyle(document.getElementById('sidebar')).width, 10);
+      setSidebarWidth(w, true);
+    }
   };
 
   bar.addEventListener('pointerdown', (e) => {
+    if(!window.matchMedia('(min-width: 621px)').matches) return;
     if(e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     dragging = true;
@@ -1387,7 +1620,8 @@ layoutMirrorBtn.addEventListener('click', () => {
 
   bar.addEventListener('pointermove', (e) => {
     if(!dragging || e.pointerId !== activePointerId) return;
-    const width = isDesktopLayoutMirrored() ? window.innerWidth - e.clientX : e.clientX;
+    if(!window.matchMedia('(min-width: 621px)').matches){finishDrag();return;}
+    const width = isDesktopLayoutMirrored() ? sidebarViewportWidth() - e.clientX : e.clientX;
     setSidebarWidth(width, false);
   });
 
@@ -1406,12 +1640,15 @@ layoutMirrorBtn.addEventListener('click', () => {
     setSidebarWidth(current + (isDesktopLayoutMirrored() ? -visualDelta : visualDelta), true);
   });
 })();
+}
 
+function bindArchiveDrawerEvents(){
 document.getElementById('archiveOpenBtn').addEventListener('click', () => {
   setArchiveDrawerOpen(document.getElementById('archiveDrawer').hidden);
 });
 
 document.getElementById('archiveCloseBtn').addEventListener('click', () => setArchiveDrawerOpen(false));
+window.addEventListener('resize', syncArchiveScrollLock);
 
 document.getElementById('archiveDrawer').addEventListener('keydown', e => {
   if(e.key === 'Escape'){
@@ -1420,14 +1657,15 @@ document.getElementById('archiveDrawer').addEventListener('keydown', e => {
     setArchiveDrawerOpen(false);
   }
 });
+}
 
-document.getElementById('sidebar').addEventListener('scroll', () => {
-  if(!tabSwitching) tabScroll[activeTabId] = document.getElementById('sidebar').scrollTop;
-});
+function bindTabNavigationEvents(){
+document.getElementById('sidebar').addEventListener('scroll', rememberTabScroll);
+window.addEventListener('scroll', rememberTabScroll, {passive:true});
 
 document.querySelectorAll('.tabBtn').forEach(btn => {
   btn.addEventListener('click', () => {
-    const sidebar = document.getElementById('sidebar');
+    rememberTabScroll();
     tabSwitching = true; // 전환 중 스크롤 변화는 기록하지 않음
     document.querySelectorAll('.tabBtn').forEach(b => {
       b.classList.remove('active');
@@ -1442,10 +1680,9 @@ document.querySelectorAll('.tabBtn').forEach(btn => {
     document.getElementById(activeTabId).classList.add('active');
     // 패널이 바뀌면 사이드바 높이도 바뀌므로, 레이아웃이 확정된 뒤에 스크롤을 복원해야
     // 브라우저가 값을 잘라버리지(clamp) 않음
-    const target = tabScroll[activeTabId] || 0;
     requestAnimationFrame(() => {
-      sidebar.scrollTop = target;
-      requestAnimationFrame(() => { tabSwitching = false; });
+      restoreTabScroll();
+      requestAnimationFrame(() => { tabSwitching = false; rememberTabScroll(); });
     });
   });
 });
@@ -1463,7 +1700,9 @@ document.querySelector('.tabBar').addEventListener('keydown', (e) => {
   tabs[next].click();
   tabs[next].focus();
 });
+}
 
+function bindBodyAndPreviewEvents(){
 document.getElementById('clearBodyBtn').addEventListener('click', () => {
   MosaicUI.cards.snapshot();
   MosaicUI.cards.clear();
@@ -1508,86 +1747,21 @@ document.getElementById('previewWidthCycleBtn').addEventListener('click', () => 
   requestAnimationFrame(MosaicUI.layoutPreviewFloatingButtons);
 });
 
-document.getElementById('widthDesktopBtn').addEventListener('click', () => {
-  const cardWidth = parseInt(document.getElementById('cardWidth').value, 10) || 750;
-  document.getElementById('previewWrap').style.maxWidth = `${cardWidth}px`;
-  document.getElementById('widthDesktopBtn').classList.add('active');
-  document.getElementById('widthMobileBtn').classList.remove('active');
-  document.getElementById('widthDesktopBtn').setAttribute('aria-pressed', 'true');
-  document.getElementById('widthMobileBtn').setAttribute('aria-pressed', 'false');
-  MosaicUI.preview.syncToolbarLabel();
-  requestAnimationFrame(() => {
-    MosaicUI.preview.syncCommentOutset();
-    MosaicUI.preview.layoutFloatingButtons();
-  });
-});
-
-document.getElementById('widthMobileBtn').addEventListener('click', () => {
-  document.getElementById('previewWrap').style.maxWidth = '380px';
-  document.getElementById('widthMobileBtn').classList.add('active');
-  document.getElementById('widthDesktopBtn').classList.remove('active');
-  document.getElementById('widthDesktopBtn').setAttribute('aria-pressed', 'false');
-  document.getElementById('widthMobileBtn').setAttribute('aria-pressed', 'true');
-  MosaicUI.preview.syncToolbarLabel();
-  requestAnimationFrame(() => {
-    MosaicUI.preview.syncCommentOutset();
-    MosaicUI.preview.layoutFloatingButtons();
-  });
-});
+document.getElementById('widthDesktopBtn').addEventListener('click',()=>setFullscreenPreviewWidth(false));
+document.getElementById('widthMobileBtn').addEventListener('click',()=>setFullscreenPreviewWidth(true));
 
 document.getElementById('copyWithOuterBreaks').addEventListener('change', () => {
   MosaicUI.preview.syncOuterBreaks();
   requestAnimationFrame(MosaicUI.layoutPreviewFloatingButtons);
 });
+}
 
-document.getElementById('copyBtn').addEventListener('click', () => {
-  const status = document.getElementById('copyStatus');
-  let html;
-  try {
-    html = MosaicUI.generateHTML();
-    if(document.getElementById('copyWithOuterBreaks').checked){
-      html = '<br>' + html + '<br>';
-    }
-  } catch(e){
-    status.textContent = 'HTML 생성 중 오류: ' + e.message;
-    return;
-  }
-  const ok = () => {
-    status.textContent = '복사 완료. 아카라이브 에디터에 붙여넣기.';
-    setTimeout(() => { status.textContent = ''; }, 3000);
-  };
+function bindOutputEvents(){
+document.getElementById('copyBtn').addEventListener('click', copyOutputHTML);
 
-  // 임시 입력 요소를 이용해 복사하므로 미리보기·편집 원문·코드 보기는 바뀌지 않음.
-  // 로컬 파일(file://)에서도 동작하는 동기 방식을 먼저 쓰고, 실패하면 클립보드 API를 시도함.
-  try {
-    const temp = document.createElement('textarea');
-    temp.value = html;
-    temp.setAttribute('readonly', '');
-    temp.style.position = 'fixed';
-    temp.style.left = '-9999px';
-    temp.style.opacity = '0';
-    document.body.appendChild(temp);
-    temp.select();
-    temp.setSelectionRange(0, temp.value.length);
-    let done = false;
-    try { done = document.execCommand('copy'); } catch(e){ done = false; }
-    document.body.removeChild(temp);
-    if(done){
-      if(window.getSelection) window.getSelection().removeAllRanges();
-      ok();
-      return;
-    }
-    if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(html).then(() => {
-        ok();
-      }).catch(() => {
-        status.textContent = '자동 복사가 차단됐습니다. 브라우저의 클립보드 권한을 확인해 주세요.';
-      });
-    } else {
-      status.textContent = '자동 복사가 차단됐습니다. 브라우저의 클립보드 권한을 확인해 주세요.';
-    }
-  } catch(e){
-    status.textContent = '복사 중 오류: ' + e.message;
+document.getElementById('outputAdvanced').addEventListener('toggle', () => {
+  if(document.getElementById('outputAdvanced').open){
+    document.getElementById('codeBox').value = MosaicUI.generateHTML();
   }
 });
 
@@ -1619,10 +1793,11 @@ document.getElementById('codeFsCopyBtn').addEventListener('click', () => {
   let done = false;
   try { done = document.execCommand('copy'); } catch(e){ done = false; }
   const st = document.getElementById('codeFsStatus');
-  st.textContent = done ? '복사 완료.' : 'Ctrl+C(⌘+C)로 복사.';
-  setTimeout(() => { st.textContent = ''; }, 2500);
+  MosaicUI.feedback.status(st, done ? '복사 완료.' : 'Ctrl+C(⌘+C)로 복사.', done ? 'success' : 'info', 2500);
 });
+}
 
+function bindDocumentToolEvents(){
 IMAGE_STATUS_CONFIGS.forEach(config => {
   document.getElementById(config.inputId).addEventListener('input', () => scheduleImageStatusCheck(config));
 });
@@ -1665,6 +1840,19 @@ if(MosaicUI.IS_MAC){
     if(/^Ctrl\+/.test(el.textContent)) el.textContent = el.textContent.replace(/^Ctrl\+/, '⌘+');
   });
 }
+}
+
+function bindApplicationEvents(){
+  bindDraftEvents();
+  bindActionHistoryEvents();
+  bindEditorShortcutEvents();
+  bindPanelPreferenceEvents();
+  bindSidebarResizeEvents();
+  bindArchiveDrawerEvents();
+  bindTabNavigationEvents();
+  bindBodyAndPreviewEvents();
+  bindOutputEvents();
+  bindDocumentToolEvents();
 }
 bindApplicationEvents();
 initializeApplication();
