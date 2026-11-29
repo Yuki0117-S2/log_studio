@@ -25,7 +25,7 @@
     }
     return validate(items);
   }
-  function pack(html,assets,name){return {format:'arca-studio',version:2,name,guideVersion:'6.6',html,assets:used(html).map(id=>assets.get(id)).filter(Boolean),savedAt:new Date().toISOString()};}
+  function pack(html,assets,name){return {format:'arca-studio',version:2,name,guideVersion:'6.8',html,assets:used(html).map(id=>assets.get(id)).filter(Boolean),savedAt:new Date().toISOString()};}
   function unpack(data){
     if(data?.format!=='arca-studio'||![1,2].includes(data.version)||typeof data.html!=='string')throw new Error('Arca Studio 프로젝트 파일이 아니에요.');
     const items=validate(data.assets||[]),ids=new Map(items.map(a=>[a.id,crypto.randomUUID()]));

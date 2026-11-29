@@ -115,11 +115,26 @@
   function bindFrame(details){
     const doc=frame.contentDocument;if(!doc)return;
     for(const state of details){const el=doc.querySelector(`[${model.attr}="${state.id}"]`);if(el?.localName==='details')el.open=state.open;}
-    analysis.issues=analysis.issues.filter(issue=>!issue.darkMode);
-    for(const issue of window.ArcaDark.inspect(doc)){
+    analysis.issues=analysis.issues.filter(issue=>!issue.darkMode&&!issue.imageSize);
+    for(const issue of window.ArcaDark.inspect(doc,protectColors)){
       const rec=model.byId.get(issue.el.getAttribute(model.attr));if(!rec)continue;
       analysis.issues.push({id:rec.id,offset:rec.start,line:model.lineAt(rec.start),level:'warn',message:issue.message,darkMode:true});
     }
+    const checkedSizes=new Set();
+    function checkImageWidth(image){
+      const rec=model.byId.get(image.getAttribute(model.attr));
+      if(!rec||checkedSizes.has(rec.id)||!(image.naturalWidth>860))return false;
+      checkedSizes.add(rec.id);
+      analysis.issues.push({id:rec.id,offset:rec.start,line:model.lineAt(rec.start),level:'warn',imageSize:true,message:`이미지 원본 너비가 ${image.naturalWidth}px예요. 가로 약 860px 이하를 권장해요.`});
+      return true;
+    }
+    for(const image of doc.images)checkImageWidth(image);
+    const boundVersion=frameVersion;
+    doc.addEventListener('load',event=>{
+      if(boundVersion===frameVersion&&event.target.localName==='img'&&checkImageWidth(event.target)){
+        analysis.warnings++;renderIssues();
+      }
+    },true);
     analysis.warnings=analysis.issues.filter(issue=>issue.level==='warn').length;renderIssues();
     if(mode==='final'){
       if(protectColors)window.ArcaDark.protect(doc);
@@ -516,9 +531,19 @@
     const missing=model.records.filter(r=>r.tag==='img'&&A.idOf(r.el?.getAttribute('src'))&&(!C.normalizeUrl(r.el.getAttribute('data-arca-publish'))||!C.safeUrl(r.el.getAttribute('data-arca-publish'),'media')));
     if(missing.length){showModal('게시용 주소 연결이 필요해요',`<p><strong>${missing.length}개 이미지</strong>에 게시용 주소가 없거나 올바르지 않아요. 배치는 보존돼 있어요.</p><div class="modal-actions"><button id="connectBeforeExport" class="primary">원본 이미지 · 주소 연결</button></div>`);$('connectBeforeExport').onclick=localImagesDialog;return;}
     const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨/.test(x.message));
+    const joiners=analysis.issues.filter(issue=>issue.kind==='zwj');
     showModal('게시용 HTML 내보내기',`<p><strong>편집 중인 원본은 유지해요.</strong> 아래 결과만 아카라이브에 붙여넣으세요.</p><div class="export-summary">차단 ${analysis.errors}건 · 주의 ${analysis.warnings}건${changes.length?'<ul>'+changes.slice(0,30).map(x=>'<li>'+e(x.message)+'</li>').join('')+'</ul>':'<br>가이드 기준 차단 요소를 찾지 못했어요.'}</div><textarea id="exportValue" class="modal-code output" readonly aria-label="게시용 HTML"></textarea><p class="muted" style="margin-top:12px">게시 후 실제 모양을 확인해 주세요. ‘프로젝트 저장’은 나중에 이어서 편집할 원본을 보관해요.</p><div class="modal-actions"><button id="exportDownload">HTML 파일 저장</button><button id="exportCopy" class="primary">게시용 HTML 복사</button></div>`);
     $('exportValue').insertAdjacentHTML('beforebegin','<label class="check-row"><input id="exportProtectColors" type="checkbox">색상 보호(시험) · 원본은 유지</label><p id="protectStatus" class="muted">밝은 단색 배경을 같은 색 그라데이션으로 바꿔요. 아카 저장·재접속 검증 전인 보정입니다.</p>');
     $('exportProtectColors').checked=protectColors;
+    if(joiners.length){
+      const notice=document.createElement('p');
+      notice.textContent=`등록 주의 · 조합형 이모지 연결 문자(ZWJ) ${joiners.length}곳. 원본 위치를 확인하고 이모지를 바꿔주세요.`;
+      const jump=document.createElement('button');
+      jump.textContent=`첫 위치로 이동 · ${joiners[0].line}줄`;
+      jump.onclick=()=>{closeModal();setRight('issues');goToIssue(joiners[0]);};
+      notice.append(' ',jump);
+      $('modalBody').querySelector('.export-summary').prepend(notice);
+    }
     let request=0;
     const updateExport=async()=>{
       const current=++request,enabled=$('exportProtectColors').checked;
@@ -557,7 +582,7 @@
         let durable=true;try{await A.put(items);}catch(_){durable=false;assetStorageOk=false;}
         for(const item of items)assets.set(item.id,item);
         const start=ids.length;
-        const html=items.map((a,i)=>`<p style="margin:16px 0;"><img src="${A.PREFIX+a.id}" alt="이미지 ${start+i+1}" style="max-width:100%;height:auto;"></p>`).join('\n');
+        const html=items.map((a,i)=>`<p style="margin:16px 0;"><img src="${A.PREFIX+a.id}" alt="이미지 ${start+i+1}" style="${C.imageStyle}"></p>`).join('\n');
         closeModal();addHtml(html);
         if(!durable)toast('자동 보관 공간이 부족해요. 원본 보존을 위해 프로젝트를 저장하세요.');else toast('원본 이미지를 넣었어요. 배치 후 이 창에서 게시용 주소를 연결하세요.');
       }catch(err){$('localImageNotice').textContent=err.message;input.disabled=false;}
@@ -735,7 +760,17 @@
     editVisualStyles([selected],reset?D.rotationStyles(selected,live,0):D.shapeStyles(shape.dataset.shape,selected,live),reset?'회전 초기화':'모양 변경','command',0);
   });
   $('applyInner').onclick=()=>{const val=$('innerHtml').value;flush();if(selectedIds.size===1&&selected&&!C.VOID.has(selected.tag)){backup('내부 HTML 교체 전');commit(C.patch(source,selected.openEnd,selected.closeStart,val),'내부 HTML 변경','command',selected.start);}};
-  $('issues').onclick=ev=>{const b=ev.target.closest('[data-issue]');if(b){const issue=analysis.issues[Number(b.dataset.issue)];const rec=model.byId.get(issue.id)||C.atOffset(model,issue.offset);select(rec,{focusCode:true,scrollPreview:true});}};
+  function goToIssue(issue){
+    if($('toggleCode').getAttribute('aria-expanded')==='false')$('toggleCode').click();
+    select(model.byId.get(issue.id)||C.atOffset(model,issue.offset),{focusCode:true,scrollPreview:true});
+    if(issue.end!==undefined){
+      code.focus();
+      code.setSelectionRange(issue.offset,issue.end);
+      code.scrollTop=Math.max(0,(issue.line-3)*21);
+      $('lineNumbers').scrollTop=code.scrollTop;
+    }
+  }
+  $('issues').onclick=ev=>{const b=ev.target.closest('[data-issue]');if(b)goToIssue(analysis.issues[Number(b.dataset.issue)]);};
   const groups={design:'직접 디자인하기',structure:'구성',text:'글',content:'사진 · 콘텐츠',detail:'꾸미기'};
   $('library').innerHTML=Object.entries(groups).map(([key,label])=>`<h3 class="library-group">${label}</h3><div class="component-grid">${B.specs.filter(s=>s[0]===key).map(s=>`<button class="component-button" data-component="${s[1]}"><span>${e(s[2])}</span>${s[3]}</button>`).join('')}</div>`).join('');
   $('library').onclick=ev=>{const b=ev.target.closest('[data-component]');if(!b)return;addComponent(b.dataset.component);};

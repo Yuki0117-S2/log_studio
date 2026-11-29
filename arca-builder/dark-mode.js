@@ -17,11 +17,42 @@
   const bright=c=>c&&PAGES.some(bg=>contrast(c,bg)>6);
   const darkInk=c=>c&&PAGES.some(bg=>contrast(c,bg)<3);
   const elements=doc=>[...doc.body.querySelectorAll('*')].filter(el=>!el.hasAttribute('data-editor-empty-image'));
-  function inspect(doc){
+  function composite(fg,bg){
+    return bg.map((channel,i)=>fg[i]*fg[3]+channel*(1-fg[3]));
+  }
+  // Estimate the darkest backing under text. Complex background images need a visual check.
+  function backing(style,parent,page,protectedColors){
+    const fill=color(style.backgroundColor);
+    let base=parent;
+    if(fill && (protectedColors||contrast(fill,page)<=6)){
+      if(fill[3]===1)base=fill.slice(0,3);
+      else if(base)base=composite(fill,base);
+    }
+    const image=style.backgroundImage;
+    if(image==='none')return base;
+    if(!/^(?:repeating-)?(?:linear|radial)-gradient\(/.test(image)||/\),\s*(?:repeating-)?(?:linear|radial)-gradient\(/.test(image))return null;
+    const stops=image.match(/rgba?\([^()]*\)/g);
+    if(!stops||stops.length<2||/\b(?:color|oklch|oklab|lab|lch|hsl|color-mix)\(/i.test(image))return null;
+    const samples=stops.map(stop=>color(stop)).map(stop=>stop&&(stop[3]===1?stop.slice(0,3):base&&composite(stop,base)));
+    if(samples.some(sample=>!sample))return null;
+    return [0,1,2].map(i=>Math.min(...samples.map(sample=>sample[i])));
+  }
+  function inspect(doc,protectedColors=false){
     const issues=[];
-    for(const el of elements(doc)){
+    const states=new Map();
+    // Include authored body styles, but never count the preview's canvas as post paper.
+    states.set(doc.documentElement,{surfaces:PAGES.map(p=>p.slice(0,3)),guarded:false});
+    for(const el of [doc.body,...elements(doc)]){
       const st=doc.defaultView.getComputedStyle(el),bg=color(st.backgroundColor),ink=color(st.color);
+      const parent=states.get(el.parentElement)||states.get(doc.documentElement);
+      const surfaces=PAGES.map((page,i)=>backing(st,parent.surfaces[i],page,protectedColors));
+      const guarded=el.style.color ? !!bg&&(protectedColors||(!transparent(bg)&&!bright(bg))) : parent.guarded;
+      states.set(el,{surfaces,guarded});
       if(!bg||!ink)continue;
+      if(guarded&&darkInk(ink)&&[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&
+         surfaces.some(surface=>!surface||contrast(ink,surface)<3)){
+        issues.push({el,message:'다크모드에서 보호된 어두운 글자가 배경과 구분되지 않을 수 있어요. 글자 뒤에 밝은 그라데이션을 깔거나 글자색을 밝게 바꿔주세요.'});
+      }
       if(bright(bg))issues.push({el,message:'밝은 단색 배경이 아카 다크모드에서 사라질 수 있어요. 색상 보호(시험)로 비교해 보세요.'});
       if(el.style.color&&darkInk(ink)&&(transparent(bg)||bright(bg)))issues.push({el,message:'아카 다크모드에서 이 글자색이 바뀔 수 있어요. 색상 보호(시험)로 비교해 보세요.'});
     }

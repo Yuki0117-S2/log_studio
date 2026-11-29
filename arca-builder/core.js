@@ -6,6 +6,7 @@
   const DROP = new Set('script style link meta base object embed template noscript input select textarea button audio source picture svg math'.split(' '));
   const BLOCK_PROP = /^(position|z-index|overflow(?:-.*)?|gap|row-gap|column-gap|grid(?:-.*)?|transform(?:-.*)?|animation(?:-.*)?|transition(?:-.*)?|opacity|filter|backdrop-filter|clip-path|mask(?:-.*)?|-webkit-.*|cursor|pointer-events|user-select|resize|writing-mode|content|mix-blend-mode|isolation|outline(?:-.*)?|flex(?:-.*)?|justify-content|align-items|align-content|place-.*)$/i;
   const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const imageStyle = 'max-width:100%;border:0;';
   function tagEnd(source, start) {
     let quote = null;
     for (let i = start; i < source.length; i++) {
@@ -132,6 +133,11 @@
   function imageTarget(model,record){
     if(!record?.el)return null;
     if(record.tag==='img')return record;
+    const card=record.el.closest('[data-arca-gallery-item]');
+    if(card){
+      const image=card.querySelector('img');
+      return image ? model.byId.get(image.getAttribute(model.attr)) : null;
+    }
     if(!['td','th'].includes(record.tag))return null;
     const imgs=record.el.querySelectorAll('img');
     if(imgs.length===1)return model.byId.get(imgs[0].getAttribute(model.attr))||null;
@@ -141,7 +147,7 @@
   function placeImage(model,record,attrs){
     const target=imageTarget(model,record);if(!target)throw new Error('이미지 칸이나 빈 표 셀에 놓아주세요.');
     if(target.tag==='img')return {source:patch(model.source,target.start,target.openEnd,openingWith(target,{...attrs,srcset:null})),offset:target.start};
-    const html='<img '+Object.entries(attrs).filter(([,v])=>v!==null).map(([k,v])=>k+'="'+escape(v)+'"').join(' ')+' style="width:100%;height:auto;border-radius:5px;">';
+    const html='<img '+Object.entries(attrs).filter(([,v])=>v!==null).map(([k,v])=>k+'="'+escape(v)+'"').join(' ')+' style="'+imageStyle+'">';
     return {source:patch(model.source,target.openEnd,target.closeStart,html),offset:target.openEnd};
   }
   function swapImages(model,from,to){
@@ -153,7 +159,7 @@
     const incoming=read(from.el),outgoing=target.tag==='img'?read(target.el):{src:null,srcset:null,alt:'이미지',title:null,'data-arca-publish':null};
     const edits=[{start:from.start,end:from.openEnd,html:openingWith(from,outgoing)}];
     if(target.tag==='img')edits.push({start:target.start,end:target.openEnd,html:openingWith(target,incoming)});
-    else edits.push({start:target.openEnd,end:target.closeStart,html:'<img '+Object.entries(incoming).filter(([,v])=>v!==null).map(([k,v])=>k+'="'+escape(v)+'"').join(' ')+' style="width:100%;height:auto;">'});
+    else edits.push({start:target.openEnd,end:target.closeStart,html:'<img '+Object.entries(incoming).filter(([,v])=>v!==null).map(([k,v])=>k+'="'+escape(v)+'"').join(' ')+' style="'+imageStyle+'">'});
     let source=model.source,offset=target.tag==='img'?target.start:target.openEnd;
     for(const edit of [...edits].sort((a,b)=>b.start-a.start))source=patch(source,edit.start,edit.end,edit.html);
     for(const edit of edits)if(edit.start<offset)offset+=edit.html.length-(edit.end-edit.start);
@@ -195,6 +201,12 @@
   function analyze(model) {
     const issues = [];
     const add = (r,level,message) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0)});
+    // Scan authored text so even entity spellings and text outside an element have exact locations.
+    for(const match of model.source.matchAll(/\u200d|&zwj;|&#0*8205(?!\d);?|&#[xX]0*200[dD](?![\da-fA-F]);?/g)){
+      const offset=match.index;
+      issues.push({kind:'zwj',level:'warn',offset,end:offset+match[0].length,line:model.lineAt(offset),
+        message:'조합형 이모지 연결 문자(ZWJ)가 있어 글 등록이 실패할 수 있어요. 해당 이모지를 단일 이모지나 글자로 바꿔주세요.'});
+    }
     const clean = model.doc.cloneNode(true);
     const comments = clean.createTreeWalker(clean,128), remove = []; while(comments.nextNode())remove.push(comments.currentNode);
     for(const comment of remove){add(null,'error','HTML 주석은 게시용 출력에서 제거돼요.');comment.remove();}
@@ -223,6 +235,7 @@
         else {el.removeAttribute('src');add(rec,'warn','원본 이미지에 게시용 주소를 연결해 주세요.');}
       }
       el.removeAttribute('data-arca-publish');
+      el.removeAttribute('data-arca-gallery-item');
       for(const a of [...el.attributes]) {
         const name=a.name.toLowerCase(),value=a.value;
         if(name===model.attr)continue;
@@ -233,6 +246,13 @@
         if(name==='class') {const classes=value.split(/\s+/).filter(c=>/^fr-/.test(c));if(classes.join(' ')!==value.trim())add(rec,'warn','사용자 class 스타일은 유지되지 않을 수 있어요. 인라인 style로 지정하세요.');if(classes.length)el.className=classes.join(' ');else el.removeAttribute('class');}
       }
       if(tag==='img') {
+        if(el.closest('td,th'))add(rec,'warn','표 안의 이미지가 화면을 밀어낼 수 있어요. 표 밖에 배치하세요.');
+        const imageBox=el.style;
+        const zeroBorder=['Top','Right','Bottom','Left'].every(side=>imageBox['border'+side+'Width']==='0px');
+        const extraStyle=[...imageBox].some(prop=>prop!=='max-width'&&!/^border-(top|right|bottom|left)-(width|style|color)$/.test(prop)&&!prop.startsWith('border-image')) ||
+          (imageBox.borderImageSource&&!['none','initial'].includes(imageBox.borderImageSource));
+        if(imageBox.maxWidth!=='100%'||!zeroBorder||extraStyle||el.hasAttribute('width')||el.hasAttribute('height'))
+          add(rec,'warn','붙여넣기에서 이미지 크기·모양이 달라질 수 있어요. img에는 max-width:100%;border:0;을 권장해요.');
         if(!el.getAttribute('src'))add(rec,'warn','이미지 주소가 비어 있어요.');
         if(!el.getAttribute('alt'))add(rec,'warn','이미지 대체 텍스트를 넣어주세요.');
         const expiry=expiryInfo(el.getAttribute('src')||'');
@@ -329,5 +349,5 @@
     const bodyAttrs=[...doc.body.attributes].map(a=>' '+a.name+'="'+escape(a.value)+'"').join('');
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:80px;min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
   }
-  window.ArcaCore={VOID,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,expiryInfo,extractImages,safeUrl,analyze,captureDetails,restoreDetails,previewHtml};
+  window.ArcaCore={VOID,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,expiryInfo,extractImages,safeUrl,analyze,captureDetails,restoreDetails,previewHtml};
 })();

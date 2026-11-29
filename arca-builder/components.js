@@ -26,7 +26,7 @@
       paragraph:`<p style="margin:16px 0;line-height:1.7;${base}">내용을 입력하세요.</p>`,
       quote:`<blockquote><div style="padding:16px;border-left:2px solid #dddddd;${base}">인용문</div></blockquote>`,
       list:`<ul style="padding-left:24px;line-height:1.7;${base}"><li>내용</li><li>내용</li></ul>`,
-      image:'<img alt="이미지 설명" style="max-width:100%;height:auto;">',
+      image:`<img alt="이미지 설명" style="${ArcaCore.imageStyle}">`,
       link:`<div style="margin:16px 0;${base}"><a href="#" style="text-decoration:none;"><span style="display:inline-block;padding:12px 20px;border:1px solid #dddddd;color:#000000;background:#ffffff;">링크</span></a></div>`,
       callout:`<div style="padding:16px;background:#ffffff;${base}">안내 내용</div>`,
       divider:'<hr style="margin:20px 0;border:0;border-top:1px solid #dddddd;">',
@@ -56,7 +56,7 @@
       paragraph:`<p style="margin:16px 24px;font-size:15px;line-height:1.9;${base}">전하고 싶은 이야기를 적어주세요. 미리보기에서 이 문장을 누르면 오른쪽에서 내용을 바꿀 수 있어요.</p>`,
       quote:`<blockquote style="margin:22px 24px;"><div style="padding:18px 24px;border-left:3px solid ${p.accent};background:${p.soft};${base}"><p style="margin:0;font-size:21px;line-height:1.7;">오래 기억하고 싶은 한 문장.</p><p style="margin:10px 0 0;font-size:12px;color:${p.muted};">— 이름 또는 출처</p></div></blockquote>`,
       list:`<ul style="margin:20px 24px;padding-left:24px;font-size:15px;line-height:2;${base}">\n  <li>첫 번째 내용</li>\n  <li>두 번째 내용</li>\n  <li>세 번째 내용</li>\n</ul>`,
-      image:`<img alt="이미지 설명" style="max-width:100%;height:auto;border-radius:6px;">`,
+      image:`<img alt="이미지 설명" style="${ArcaCore.imageStyle}">`,
       gallery:gallery(['','','',''],2,p),
       table:`<table style="width:100%;border:0;border-collapse:collapse;font-size:14px;${base}"><thead><tr style="border:0;"><th style="padding:13px;border:1px solid ${p.border};background:${p.soft};text-align:left;">항목</th><th style="padding:13px;border:1px solid ${p.border};background:${p.soft};text-align:left;">설명</th></tr></thead><tbody><tr style="border:0;"><td style="padding:13px;border:1px solid ${p.border};">첫 번째 항목</td><td style="padding:13px;border:1px solid ${p.border};">내용을 입력하세요</td></tr><tr style="border:0;"><td style="padding:13px;border:1px solid ${p.border};">두 번째 항목</td><td style="padding:13px;border:1px solid ${p.border};">내용을 입력하세요</td></tr></tbody></table>`,
       gradientLink:`<div style="margin:20px 0;text-align:center;"><a href="#" style="text-decoration:none;"><span style="display:inline-block;padding:2px;border-radius:14px;background:linear-gradient(135deg,${palette==='minimal'?'#8888CC':p.accent},${palette==='minimal'?'#DDAACC':p.second});"><span style="display:inline-block;padding:12px 24px;border-radius:12px;background:${p.surface};color:${p.ink};font-size:14px;font-weight:700;">다운로드</span></span></a></div>`,
@@ -69,9 +69,13 @@
     return t[type]||t.paragraph;
   }
   function gallery(urls,columns=2,p=palettes.minimal,captions=[]){
-    const e=window.ArcaCore.escape;let rows=[];
-    for(let i=0;i<urls.length;i+=columns){let cells=[];for(let j=0;j<columns;j++){const n=i+j,caption=e(captions[n]||'이미지 '+(n+1));cells.push(`<td style="width:${100/columns}%;padding:6px;border:0;vertical-align:top;">${n<urls.length?`<img${urls[n]?` src="${e(urls[n])}"`:''} alt="${caption}" style="width:100%;height:auto;border-radius:5px;"><p style="margin:7px 0;font-size:12px;color:${p.muted};">${caption}</p>`:''}</td>`);}rows.push('  <tr style="border:0;">'+cells.join('')+'</tr>');}
-    return `<table style="width:100%;border:0;border-collapse:separate;border-spacing:6px;${font}"><tbody>\n${rows.join('\n')}\n</tbody></table>`;
+    const e=window.ArcaCore.escape;
+    const cards=urls.map((url,index)=>{
+      const caption=e(captions[index]||'이미지 '+(index+1));
+      const src=url?` src="${e(url)}"`:'';
+      return `<div data-arca-gallery-item="" style="display:inline-block;width:${100/columns}%;vertical-align:top;"><div style="padding:6px;"><p style="margin:0 0 6px;font-size:12px;color:${p.muted};">${caption}</p><img${src} alt="${caption}" style="${ArcaCore.imageStyle}"></div></div>`;
+    });
+    return `<div style="max-width:100%;${font}">${cards.join('')}</div>`;
   }
   function blank(){return `<div style="max-width:900px;margin:0 auto;padding:24px;background:#ffffff;color:#000000;${font}"></div>`;}
   function starter(style='minimal'){if(style==='minimal')return `<div style="max-width:900px;margin:0 auto;padding:24px;background:#ffffff;color:#000000;${font}">
