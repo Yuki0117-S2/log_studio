@@ -23,7 +23,7 @@
     el.setAttribute('data-arca-item','true');setGeometry(el,{x,y,w,h});
     el.style.fontSize=el.style.fontSize||'16px';el.style.lineHeight=el.style.lineHeight||'1.5';
     el.style.fontFamily=el.style.fontFamily||'Pretendard, sans-serif';
-    if(el.localName==='img')el.style.objectFit='cover';
+    if(el.localName==='img'){el.style.objectFit='cover';el.setAttribute('data-arca-image-frame','true');}
     if(!el.childNodes.length&&!C.VOID.has(el.localName))el.innerHTML='&nbsp;';
     return anchor(el.outerHTML);
   }
@@ -79,7 +79,10 @@
           let factor=g.w!==old.w?g.w/old.w:g.h/old.h;factor=Math.min(factor,(100-g.x)/old.w);
           g={...g,w:old.w*factor,h:old.h*factor};clone.style.fontSize=((parseFloat(el.style.fontSize)||48)*factor)+'px';
         }
-        setGeometry(clone,g);return {r,html:C.openingWith(r,{style:clone.getAttribute('style')})};});
+        setGeometry(clone,g);
+        const attrs={style:clone.getAttribute('style')};
+        if(r.tag==='img')attrs['data-arca-image-frame']='true';
+        return {r,html:C.openingWith(r,attrs)};});
       for(const {r,html} of edits.sort((a,b)=>b.r.start-a.r.start))next=C.patch(next,r.start,r.openEnd,html);
       api.apply(next,message,null,true);
     }

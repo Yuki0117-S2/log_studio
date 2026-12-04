@@ -198,6 +198,37 @@
     if (kind === 'link' && /^(#|mailto:|tel:)/i.test(v)) return true;
     return false;
   }
+  // The editable image keeps its handles and crop. Publish its frame separately,
+  // after CSS cleanup, so a pasted image only needs max-width and border.
+  function publishImageFrame(image){
+    const doc=image.ownerDocument, style=image.style;
+    const inFlow=image.parentElement.matches('body,div,td,th,li,section,article,main,figure,blockquote,details');
+    const tag=inFlow?'div':'span';
+    const frame=doc.createElement(tag);
+    frame.style.cssText=style.cssText;
+    for(const prop of ['object-fit','object-position','aspect-ratio'])frame.style.removeProperty(prop);
+    for(const prop of ['width','height']){
+      const dimension=image.getAttribute(prop);
+      if(dimension&&/^\d+$/.test(dimension)&&!frame.style[prop])frame.style[prop]=dimension+'px';
+      image.removeAttribute(prop);
+    }
+    frame.style.maxWidth=frame.style.maxWidth||'100%';
+    frame.style.boxSizing='border-box';
+    frame.style.display=frame.style.display||'inline-block';
+    const align=style.display==='block'&&(style.marginLeft==='auto'||style.marginRight==='auto');
+    image.before(frame);
+    if(align){
+      const row=doc.createElement(tag);
+      row.style.display='block';
+      row.style.textAlign=style.marginLeft==='auto'?(style.marginRight==='auto'?'center':'right'):'left';
+      frame.before(row);row.append(frame);
+      frame.style.display='inline-block';
+      frame.style.removeProperty('margin-left');frame.style.removeProperty('margin-right');
+    }
+    frame.append(image);
+    image.removeAttribute('data-arca-image-frame');
+    image.setAttribute('style',imageStyle);
+  }
   function analyze(model) {
     const issues = [];
     const add = (r,level,message) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0)});
@@ -251,7 +282,7 @@
         const zeroBorder=['Top','Right','Bottom','Left'].every(side=>imageBox['border'+side+'Width']==='0px');
         const extraStyle=[...imageBox].some(prop=>prop!=='max-width'&&!/^border-(top|right|bottom|left)-(width|style|color)$/.test(prop)&&!prop.startsWith('border-image')) ||
           (imageBox.borderImageSource&&!['none','initial'].includes(imageBox.borderImageSource));
-        if(imageBox.maxWidth!=='100%'||!zeroBorder||extraStyle||el.hasAttribute('width')||el.hasAttribute('height'))
+        if(!el.hasAttribute('data-arca-image-frame')&&(imageBox.maxWidth!=='100%'||!zeroBorder||extraStyle||el.hasAttribute('width')||el.hasAttribute('height')))
           add(rec,'warn','붙여넣기에서 이미지 크기·모양이 달라질 수 있어요. img에는 max-width:100%;border:0;을 권장해요.');
         if(!el.getAttribute('src'))add(rec,'warn','이미지 주소가 비어 있어요.');
         if(!el.getAttribute('alt'))add(rec,'warn','이미지 대체 텍스트를 넣어주세요.');
@@ -286,7 +317,7 @@
         // Inspect the authored declaration rather than flagging browser internals.
         if(/^(-webkit-border-horizontal-spacing|-webkit-border-vertical-spacing)$/.test(prop)&&!new RegExp('(?:^|;)\\s*'+prop+'\\s*:','i').test(rec.el.getAttribute('style')||''))continue;
         if(BLOCK_PROP.test(prop)||(prop==='display'&&/^(flex|grid|inline-grid)$/i.test(value.trim()))||/url\s*\(|conic-gradient\s*\(/i.test(value)) {add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;}
-        if(tag==='a'&&prop!=='text-decoration'){add(rec,'warn',`링크의 ${prop} 스타일을 제외해요. 모양은 링크 안쪽 span에 넣으세요.`);style.removeProperty(prop);continue;}
+        if(tag==='a'&&!/^text-decoration(?:-(?:line|style|color|thickness))?$/.test(prop)){add(rec,'warn',`링크의 ${prop} 스타일을 제외해요. 모양은 링크 안쪽 span에 넣으세요.`);style.removeProperty(prop);continue;}
         if(/var\s*\(|calc\s*\(|clamp\s*\(/i.test(value))add(rec,'warn',`${prop}의 함수 값은 실제 게시 환경에서 확인이 필요해요.`);
         if(prop==='float'&&!el.closest('summary'))add(rec,'warn','float 배치는 summary 밖에서 보장되지 않아요.');
         if(tag==='td'&&prop==='min-height')add(rec,'warn','빈 이미지 셀은 min-height보다 height를 사용하세요.');
@@ -295,6 +326,7 @@
       if(style.borderImageSource&&!/^(none|initial|inherit|unset)$/i.test(style.borderImageSource)&&style.borderRadius)add(rec,'warn','border-image와 border-radius의 조합을 확인하세요.');
       if(['table','tr','td','th'].includes(tag)&&!style.border)add(rec,'warn','표·셀의 기본 테두리가 나타날 수 있어요. border를 직접 지정하세요.');
       if(['span','div'].includes(tag)&&!el.children.length&&el.textContent==='')add(rec,'warn','빈 장식 요소는 지워질 수 있어요. 공백(&nbsp;)을 넣어주세요.');
+      if(tag==='img'&&el.hasAttribute('data-arca-image-frame'))publishImageFrame(el);
       if(!el.getAttribute('style'))el.removeAttribute('style');
     }
     const body=clean.body;
