@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2efe8">
+<title>아카라이브 변환기 · Log Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%238888CC'/%3E%3Cpath d='M11 11h8v8h-8zm10 0h8v8h-8zM11 22h18v7H11z' fill='white'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Serif+KR:wght@400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+/* 프리셋 제조기(07) 문서형 테마 기준: styles.css + document-theme.css */
+:root{
+  --accent:#5146a0;--accent-ink:#372d80;--ink:#22201c;--muted:#6b655a;--faint:#9a9385;
+  --line:#d9d3c7;--bg:#f2efe8;--paper:#faf8f3;--soft:#ebe8f5;--code:#eae6dc;
+  --serif:'Noto Serif KR','Gowun Batang',serif;--sans:Pretendard,'Malgun Gothic',system-ui,sans-serif;--mono:'JetBrains Mono',Consolas,monospace;
+  /* 기능 코드가 쓰는 색 이름(원본 유지) */
+  --text:var(--ink);--sub:var(--faint);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.6 var(--sans);-webkit-font-smoothing:antialiased;padding-bottom:env(safe-area-inset-bottom,0px)}
+button,input,select,textarea{font:inherit}
+button,a,input,select,textarea{-webkit-tap-highlight-color:transparent}
+a{color:inherit;text-decoration:none}
+[hidden]{display:none!important}
+
+/* 상단 바 */
+.app-header{display:flex;align-items:center;gap:36px;min-height:64px;padding:env(safe-area-inset-top,0px) 36px 0;background:var(--bg);border-bottom:1.5px solid var(--ink);position:sticky;top:0;z-index:10}
+.brand{display:flex;gap:12px;align-items:baseline;flex-shrink:0}
+.brand small{font:500 11px var(--mono);letter-spacing:.16em;color:var(--accent)}
+.brand strong{font:700 20px var(--serif)}
+.header-end{margin-left:auto;font-size:12px;color:var(--muted)}
+.studio-link{text-decoration:underline;text-underline-offset:3px}
+.studio-link:hover{color:var(--accent)}
+
+/* 탭: 밑줄형 */
+.tabs{display:flex;gap:28px;align-self:stretch}
+.tabs button{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:0;color:var(--muted);font-size:14.5px;cursor:pointer}
+.tabs button:hover{color:var(--ink);background:transparent}
+.tabs button.on{color:var(--ink);font-weight:700;border-bottom-color:var(--accent)}
+
+/* 본문 */
+.wrap{max-width:760px;margin:0 auto;padding:26px 36px 48px}
+.lead{color:var(--muted);font-size:13px;margin:0 0 6px}
+.card{border-top:1px solid var(--line);padding:20px 0 18px}
+.card:first-child{border-top:0}
+label.t{display:block;font:600 16px var(--serif);margin:0 0 10px;color:var(--ink)}
+.row label.t{font:400 12.5px var(--sans);color:var(--muted);margin:0 0 4px}
+
+textarea,input[type=text],input[type=number],select{width:100%;min-width:0;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:2px;padding:10px 12px;font-size:14px;outline:none}
+textarea:focus,input[type=text]:focus,input[type=number]:focus,select:focus{border-color:var(--accent)}
+textarea{min-height:130px;resize:vertical;line-height:1.85}
+#src,#out,#tout{font:12px/1.8 var(--mono);background:var(--code);tab-size:2}
+.row input[type=number],#sum,#tsum{border:0;border-bottom:1px solid var(--faint);border-radius:0;background:none;padding:6px 0;font-size:15px}
+.row input[type=number]:focus,#sum:focus,#tsum:focus{border-bottom-color:var(--accent)}
+#perrow{border:0;border-bottom:1px solid var(--faint);border-radius:0;background:none;padding:2px 0;text-align:center}
+input[type=radio],input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;vertical-align:-2px;margin:0 6px 0 0}
+input:disabled{opacity:.45}
+
+.row{display:flex;flex-wrap:wrap;gap:18px;margin-bottom:14px}
+.row>div{flex:1 1 120px}
+.seg label{display:inline-block;margin-right:18px;font-size:14px}
+#perwrap{display:inline-block;white-space:nowrap}
+.gh{font:500 10.5px var(--mono);letter-spacing:.14em;color:var(--faint);padding:6px 2px}
+
+button{cursor:pointer;border:1px solid #22201c;background:#22201c;color:#f2efe8;padding:9px 18px;border-radius:2px;font-weight:600;transition:background .15s,border-color .15s}
+button:hover{background:#403c35;border-color:#403c35}
+button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.msg{font-size:12px;color:var(--muted);margin-top:8px;min-height:20px}
+/* 추가 기능 */
+.hint{font-size:12px;color:var(--muted);margin:6px 0 0}
+.opt{display:block;font-size:14px;margin-top:10px}
+.lint{font-size:12.5px;line-height:1.75;color:var(--muted);border-left:2px solid var(--line);padding:4px 0 4px 12px;margin-top:4px}
+.lint:empty{display:none}
+.lint .warn{color:#884499;font-weight:700}
+
+/* 복사 알림 */
+.toast{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 26px);left:50%;transform:translate(-50%,20px);opacity:0;pointer-events:none;transition:.2s;background:#302d3b;color:#fff;padding:11px 20px;border-radius:12px;z-index:100;font-size:13px;max-width:90vw}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:850px){
+  .app-header{flex-wrap:wrap;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 14px) 20px 0}
+  .brand{display:block}
+  .brand small{display:block;font-size:9px;margin-bottom:2px}
+  .brand strong{font-size:18px}
+  .tabs{width:100%;order:3}
+  .tabs button{padding:9px 0}
+  .wrap{padding:22px 20px 44px}
+}
+</style>
+</head>
+<body>
+<header class="app-header">
+<a class="brand" href="../" title="Log Studio 메인으로"><small>LOG STUDIO · 08</small><strong>아카라이브 변환기</strong></a>
+<div class="tabs"><button type="button" id="tabImg" class="on">이미지 변환</button><button type="button" id="tabTbl">라운딩 표</button></div>
+<div class="header-end"><a class="studio-link" href="../">Log Studio ↗</a></div>
+</header>
+
+<div class="wrap">
+<p class="lead">아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
+<div id="pgImg">
+
+<div class="card">
+<label class="t" for="src">1. 아카라이브 HTML 붙여넣기 (HTML 모드에서 복사)</label>
+<textarea id="src" placeholder="<p><img src=&quot;//ac.arca.live/...&quot; class=&quot;fr-fic fr-dii&quot;></p> ..."></textarea>
+<div class="msg" id="count"></div>
+</div>
+
+<div class="card">
+<label class="t">2. 배치</label>
+<div class="seg" style="margin-bottom:12px">
+<label><input type="radio" name="mode" value="single" checked> 한 장씩</label>
+<label><input type="radio" name="mode" value="multi"> 여러 장씩</label>
+<span id="perwrap" style="font-size:14px;color:var(--sub)">한 줄에 <input type="number" id="perrow" value="2" min="2" max="6" disabled style="width:64px;display:inline-block"> 장</span>
+<label style="margin-left:18px"><input type="radio" name="mode" value="slot"> 빈 칸 (편집기에서 붙여넣기)</label>
+</div>
+<div class="row" id="slotRow" hidden>
+<div><label class="t" for="slots">빈 칸 수</label><input type="number" id="slots" value="3" min="1" max="20"></div>
+<div><label class="t" for="sloth">칸 높이(px)</label><input type="number" id="sloth" value="120" min="40"></div>
+</div>
+<div class="row">
+<div><label class="t" for="radius">라운딩(px)</label><input type="number" id="radius" value="20" min="0"></div>
+<div><label class="t" for="maxw">한 장 최대 폭(px)</label><input type="number" id="maxw" value="520" min="100"></div>
+<div><label class="t" for="gap">그림 사이 간격(px)</label><input type="number" id="gap" value="20" min="0"></div>
+</div>
+<label class="t" for="labels">그림 위 글자 (선택, 그림 순서대로 한 줄에 하나. 비워두면 글자 없음)</label>
+<textarea id="labels" style="min-height:70px;font-family:inherit;font-size:14px" placeholder="원하는 문구 입력&#10;공란시 글자 없음"></textarea>
+<div style="margin-top:12px">
+<label style="font-size:14px"><input type="checkbox" id="useDetails"> 접기(details)로 감싸기</label>
+<input type="text" id="sum" placeholder="접기 제목" value="여기에 제목" style="margin-top:8px">
+</div>
+</div>
+
+<div class="card">
+<label class="t">＋ 선택 기능</label>
+<div class="row">
+<div><label class="t" for="frame">액자</label><select id="frame"><option value="none" selected>없음</option><option value="window">창 프레임</option><option value="mat">매트 액자</option></select></div>
+<div><label class="t" for="tone">액자 톤</label><select id="tone"><option value="light" selected>밝게</option><option value="dark">어둡게</option></select></div>
+</div>
+<label class="opt"><input type="checkbox" id="useAlt"> 그림 위 글자를 대체 텍스트(alt)로도 넣기</label>
+<label class="opt"><input type="checkbox" id="zwjFix"> 결합 이모지(ZWJ) 자동 제거 — 등록 오류 방지</label>
+<p class="hint">창 프레임은 그림 위 글자를 제목줄에, 매트 액자는 액자 안쪽 위에 넣어요.</p>
+</div>
+
+<div class="card">
+<label class="t" for="out">3. 결과 (아카라이브 HTML 모드에 붙여넣기)</label>
+<textarea id="out" readonly style="min-height:200px"></textarea>
+<div style="margin-top:10px"><button id="copy" type="button">복사</button></div>
+<div class="msg" id="msg"></div>
+<div class="lint" id="lint"></div>
+</div>
+</div>
+
+<div id="pgTbl" hidden>
+
+<div class="card">
+<div class="row">
+<div><label class="t" for="trows">행 ↓</label><input type="number" id="trows" value="1" min="1" max="10"></div>
+<div><label class="t" for="tcols">열 →</label><input type="number" id="tcols" value="1" min="1" max="6"></div>
+</div>
+<label class="t">1. 칸마다 들어갈 글</label>
+<div style="overflow-x:auto"><div id="tgrid" style="display:grid;gap:6px"></div></div>
+</div>
+<div class="card">
+<div style="margin-bottom:12px"><label style="font-size:14px"><input type="checkbox" id="trounded" checked> 라운딩 사용</label></div>
+<div class="row">
+<div><label class="t" for="tradius">라운딩(px)</label><input type="number" id="tradius" value="14" min="0"></div>
+<div><label class="t" for="tpad">안쪽 여백(px)</label><input type="number" id="tpad" value="16" min="0"></div>
+</div>
+<label style="font-size:14px"><input type="checkbox" id="tuseDetails" checked> 접기(details)로 감싸기</label>
+<input type="text" id="tsum" placeholder="접기 제목" value="여기에 제목" style="margin-top:8px">
+</div>
+<div class="card">
+<label class="t" for="tout">2. 결과 (아카라이브 HTML 모드에 붙여넣기)</label>
+<textarea id="tout" readonly style="min-height:200px"></textarea>
+<div style="margin-top:10px"><button id="tcopy" type="button">복사</button></div>
+<div class="msg" id="tmsg"></div>
+</div>
+</div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script>
+(function(){
+var toastT;function toast(t){var e=document.getElementById('toast');e.textContent=t;e.className='toast show';clearTimeout(toastT);toastT=setTimeout(function(){e.className='toast';},2200);}
+var $=function(id){return document.getElementById(id)};
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function zw(s){return $('zwjFix').checked?s.replace(/\u200D/g,''):s;}
+function attrs(img,alt){
+  var o='';
+  for(var i=0;i<img.attributes.length;i++){
+    var a=img.attributes[i];
+    if(a.name==='style'||a.name==='width'||a.name==='height')continue;
+    if(alt!==undefined&&a.name==='alt')continue;
+    o+=' '+a.name+'="'+zw(a.value).replace(/"/g,'&quot;')+'"';
+  }
+  if(alt!==undefined)o+=' alt="'+alt.replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'"';
+  return o;
+}
+function tag(img,r,alt){return '<img style="max-width:100%;border:0;border-radius:'+r+'px;"'+attrs(img,alt)+'>';}
+function lab(t){return t?'<div style="text-align:center;font-size:13px;font-weight:700;padding:0 4px 6px;">'+esc(t)+'</div>':'';}
+function build(){
+  var doc=new DOMParser().parseFromString($('src').value,'text/html');
+  var all=[].slice.call(doc.querySelectorAll('img'));
+  var imgs=all.filter(function(i){return !/arca-emoticon/.test(i.className)});
+  $('count').textContent='';
+  var r=parseInt($('radius').value,10)||0, w=parseInt($('maxw').value,10)||520, g=parseInt($('gap').value,10)||0;
+  var rawLabels=$('labels').value;
+  var labels=zw(rawLabels).split('\n');
+  var mode=document.querySelector('input[name=mode]:checked').value;
+  var n=Math.min(6,Math.max(2,parseInt($('perrow').value,10)||2));
+  var cw=(Math.round((100/n-3)*10)/10)+'%';
+  var spacer='<div style="height:'+g+'px;font-size:0;line-height:0;">&nbsp;</div>';
+  var fr=$('frame').value, useAlt=$('useAlt').checked;
+  var T=$('tone').value==='dark'
+    ?{b1:'#2a2735',b2:'#1f1d28',bd:'#3d3850',meta:'#c9c3d6',sh:'rgba(0,0,0,0.30)'}
+    :{b1:'#fbfaf6',b2:'#f1ede3',bd:'#d9d3c7',meta:'#6b655a',sh:'rgba(43,39,51,0.14)'};
+  var G='background-color:rgba(0,0,0,0.004);';
+  function L(i){return (labels[i]||'').trim();}
+  function A(i){return useAlt&&L(i)?L(i):undefined;}
+  function dot(c,last){return '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:linear-gradient('+c+','+c+');'+(last?'':'margin-right:5px;')+'vertical-align:middle;font-size:0;line-height:0;">&nbsp;</span>';}
+  function framed(i){
+    var im=tag(imgs[i],r,A(i)), l=L(i);
+    if(fr==='window'){
+      var ttl=l||('FIG.'+(i<9?'0':'')+(i+1));
+      return '<div style="border:1px solid '+T.bd+';border-radius:8px;background:linear-gradient(180deg,'+T.b1+','+T.b2+');box-shadow:0 8px 20px '+T.sh+';">'
+        +'<div style="display:table;width:100%;border-bottom:1px solid '+T.bd+';background:linear-gradient(90deg,'+T.b2+','+T.b1+');">'
+        +'<div style="display:table-cell;width:54px;vertical-align:middle;padding:8px 0 8px 12px;">'+dot('#BB6688')+dot('#CCAA88')+dot('#8888CC',1)+'</div>'
+        +'<div style="display:table-cell;vertical-align:middle;padding:8px 12px 8px 0;font-family:Consolas,Monaco,\'Courier New\',monospace;font-size:11px;font-weight:700;color:'+T.meta+';'+G+'">'+esc(ttl)+'</div>'
+        +'</div>'
+        +'<div style="padding:8px;text-align:center;font-size:0;line-height:0;">'+im+'</div></div>';
+    }
+    return '<div style="padding:12px;background:linear-gradient(170deg,'+T.b1+','+T.b2+');border:1px solid '+T.bd+';box-shadow:0 8px 22px '+T.sh+';">'
+      +(l?'<div style="padding:0 2px 8px;font-size:12px;font-weight:700;color:'+T.meta+';'+G+'">&#9656; '+esc(l)+'</div>':'')
+      +'<div style="padding:6px;border:1px solid '+T.bd+';background:linear-gradient(180deg,'+T.b2+','+T.b1+');text-align:center;font-size:0;line-height:0;">'+im+'</div></div>';
+  }
+  function single(i){
+    if(fr==='none')return '<div style="max-width:'+w+'px;margin:0 auto;">'+lab(L(i))+tag(imgs[i],r,A(i))+'</div>';
+    return '<div style="max-width:'+w+'px;margin:0 auto;">'+framed(i)+'</div>';
+  }
+  function cell(i){
+    if(fr==='none')return '<div style="display:inline-block;width:'+cw+';margin:0 1%;vertical-align:top;">'+lab(L(i))+'<div>'+tag(imgs[i],r,A(i))+'</div></div>';
+    return '<div style="display:inline-block;width:'+cw+';margin:0 1%;vertical-align:top;">'+framed(i)+'</div>';
+  }
+  function slot(i,h){
+    var c=L(i);
+    return '<div style="max-width:'+w+'px;margin:0 auto;"><table style="width:100%;border-collapse:collapse;border:0;"><tbody>'
+      +(c?'<tr style="border:0;"><td style="border:1px solid;text-align:center;padding:8px 10px;font-size:12px;font-weight:700;">'+esc(c)+'</td></tr>':'')
+      +'<tr style="border:0;"><td style="border:1px solid;text-align:center;vertical-align:top;height:'+h+'px;"></td></tr></tbody></table></div>';
+  }
+  var blocks=[];
+  if(mode==='slot'){
+    var sc=Math.min(20,Math.max(1,parseInt($('slots').value,10)||1)), sh=Math.max(40,parseInt($('sloth').value,10)||120);
+    for(var s=0;s<sc;s++)blocks.push(slot(s,sh));
+  }else if(mode==='multi'){
+    for(var i=0;i<imgs.length;i+=n){
+      var cs='';for(var k=i;k<Math.min(i+n,imgs.length);k++)cs+=cell(k);blocks.push('<div style="text-align:center;">'+cs+'</div>');
+    }
+  }else{
+    for(var j=0;j<imgs.length;j++)blocks.push(single(j));
+  }
+  var html=blocks.join('\n'+spacer+'\n');
+  if(html&&$('useDetails').checked){
+    html='<details>\n<summary>'+esc(zw($('sum').value))+'</summary>\n<div>\n'+html+'\n</div>\n</details>';
+  }
+  $('out').value=html;
+  lint(all,imgs,mode,n,rawLabels);
+}
+function lint(all,imgs,mode,n,rawLabels){
+  var Z=/\u200D/g, cnt=function(s){return (s.match(Z)||[]).length;};
+  var zc=cnt(rawLabels)+cnt($('sum').value);
+  imgs.forEach(function(im){for(var a=0;a<im.attributes.length;a++)zc+=cnt(im.attributes[a].value);});
+  var left=cnt($('out').value), lines=[];
+  if(mode==='slot'){
+    lines.push('빈 칸 '+Math.min(20,Math.max(1,parseInt($('slots').value,10)||1))+'개 · 아카라이브 편집기에서 각 빈 칸에 그림을 붙여넣으세요.');
+    lines.push('<span class="warn">⚠ 빈 칸 방식은 가이드에서 실험 단계예요. 저장 후 칸 높이가 유지되는지 확인해 주세요.</span>');
+  }else if(all.length){
+    lines.push('그림 '+imgs.length+'장'+(all.length>imgs.length?' (아카콘 '+(all.length-imgs.length)+'개 제외)':''));
+  }
+  if(zc&&!$('zwjFix').checked)lines.push('<span class="warn">⚠ 결합 이모지(ZWJ) '+zc+'곳 — 게시물 등록이 막힐 수 있어요. 아래 \'결합 이모지 자동 제거\'를 켜 주세요.</span>');
+  else if(zc)lines.push('결합 이모지(ZWJ) '+zc+'곳 제거함'+(left?' · <span class="warn">⚠ 결과에 '+left+'곳 남음</span>':''));
+  var inCell=mode==='slot'?0:imgs.filter(function(im){return im.closest('td,th');}).length;
+  if(inCell)lines.push('원본에서 표 칸 안에 있던 그림 '+inCell+'장은 표 밖으로 꺼내 배치돼요.');
+  if(mode==='multi'&&n>=4&&imgs.length)lines.push('<span class="warn">⚠ 한 줄 '+n+'장이면 휴대폰(360px)에서 장당 약 '+Math.round(360*(100/n-3)/100)+'px로 작아져요.</span>');
+  if(lines.length&&mode!=='slot')lines.push('그림 파일 폭은 860px 이하를 권장해요.');
+  $('lint').innerHTML=lines.join('<br>');
+}
+['src','radius','maxw','gap','labels','sum','useDetails','perrow'].forEach(function(id){$(id).addEventListener('input',build);});
+[].forEach.call(document.querySelectorAll('input[name=mode]'),function(e){e.addEventListener('change',function(){var on=document.querySelector('input[name=mode]:checked').value==='multi';$('perrow').disabled=!on;$('perwrap').style.color=on?'var(--text)':'var(--sub)';build();});});
+['frame','tone','useAlt','zwjFix','slots','sloth'].forEach(function(id){$(id).addEventListener('input',build);$(id).addEventListener('change',build);});
+[].forEach.call(document.querySelectorAll('input[name=mode]'),function(e){e.addEventListener('change',function(){$('slotRow').hidden=document.querySelector('input[name=mode]:checked').value!=='slot';});});
+$('copy').addEventListener('click',function(){
+  var o=$('out');
+  if(!o.value){return;}
+  function fallback(){o.focus();o.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}if(ok){toast('복사되었습니다!');$('msg').textContent='';}else{$('msg').textContent='결과 칸을 길게 눌러 직접 복사해 주세요.';}}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(o.value).then(function(){toast('복사되었습니다!');$('msg').textContent='';},fallback);
+  }else fallback();
+});
+var store={};
+function dims(){
+  return [Math.min(10,Math.max(1,parseInt($('trows').value,10)||1)),Math.min(6,Math.max(1,parseInt($('tcols').value,10)||1))];
+}
+function mk(cls,txt){var e=document.createElement('div');e.className=cls;e.textContent=txt;return e;}
+function renderGrid(){
+  var d=dims(),R=d[0],C=d[1],g=$('tgrid');
+  g.innerHTML='';
+  g.style.gridTemplateColumns='56px repeat('+C+',minmax(150px,1fr))';
+  g.appendChild(mk('gh',''));
+  for(var c=0;c<C;c++)g.appendChild(mk('gh','열 '+(c+1)));
+  for(var i=0;i<R;i++){
+    g.appendChild(mk('gh','행 '+(i+1)));
+    for(var j=0;j<C;j++){
+      (function(i,j){
+        var t=document.createElement('textarea');
+        t.style.minHeight='70px';t.style.fontFamily='inherit';t.style.fontSize='14px';
+        t.value=store[i+','+j]||'';
+        t.addEventListener('input',function(){store[i+','+j]=t.value;buildTbl();});
+        g.appendChild(t);
+      })(i,j);
+    }
+  }
+}
+function buildTbl(){
+  var d=dims(),R=d[0],C=d[1];
+  var round=$('trounded').checked;
+  $('tradius').disabled=!round;
+  var r=parseInt($('tradius').value,10)||0, p=parseInt($('tpad').value,10)||0;
+  var w=(Math.round(1000/C)/10)+'%';
+  var ts=round?'width:100%;border-collapse:separate;border-spacing:0;border:1px solid;border-radius:'+r+'px;':'width:100%;border-collapse:collapse;border:1px solid;';
+  var rows=[];
+  for(var i=0;i<R;i++){
+    var tds=[];
+    for(var j=0;j<C;j++){
+      var v=(store[i+','+j]||'').replace(/\r\n?/g,'\n').replace(/\s+$/,'');
+      var body=v?esc(v).replace(/\n/g,'<br>\n'):'&nbsp;';
+      var bd=round?'border:0;'+(j<C-1?'border-right:1px solid;':'')+(i<R-1?'border-bottom:1px solid;':''):'border:1px solid;';
+      tds.push('<td style="width:'+w+';padding:'+p+'px '+(p+2)+'px;'+bd+'vertical-align:top;">\n'+body+'\n</td>');
+    }
+    rows.push('<tr style="border:0;">\n'+tds.join('\n')+'\n</tr>');
+  }
+  var html='<table style="'+ts+'">\n<tbody>\n'+rows.join('\n')+'\n</tbody>\n</table>';
+  if($('tuseDetails').checked){
+    html='<details>\n<summary>'+esc($('tsum').value)+'</summary>\n<div>\n'+html+'\n</div>\n</details>';
+  }
+  $('tout').value=html;
+}
+['tradius','tpad','tsum','tuseDetails','trounded'].forEach(function(id){$(id).addEventListener('input',buildTbl);});
+['trows','tcols'].forEach(function(id){$(id).addEventListener('input',function(){renderGrid();buildTbl();});});
+$('tcopy').addEventListener('click',function(){
+  var o=$('tout');
+  if(!o.value){return;}
+  function fb(){o.focus();o.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}if(ok){toast('복사되었습니다!');$('tmsg').textContent='';}else{$('tmsg').textContent='결과 칸을 길게 눌러 직접 복사해 주세요.';}}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(o.value).then(function(){toast('복사되었습니다!');$('tmsg').textContent='';},fb);
+  }else fb();
+});
+function tab(t){
+  $('pgImg').hidden=(t!=='img');
+  $('pgTbl').hidden=(t!=='tbl');
+  $('tabImg').className=(t==='img'?'on':'');
+  $('tabTbl').className=(t==='tbl'?'on':'');
+}
+$('tabImg').addEventListener('click',function(){tab('img');});
+$('tabTbl').addEventListener('click',function(){tab('tbl');});
+renderGrid();
+buildTbl();
+build();
+})();
+</script>
+</body>
+</html>
