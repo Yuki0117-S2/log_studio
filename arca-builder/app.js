@@ -123,9 +123,12 @@
     const checkedSizes=new Set();
     function checkImageWidth(image){
       const rec=model.byId.get(image.getAttribute(model.attr));
-      if(!rec||checkedSizes.has(rec.id)||!(image.naturalWidth>860))return false;
+      if(!rec||analysis.photoIds.has(rec.id)||checkedSizes.has(rec.id)||!(image.naturalWidth>860))return false;
+      const limit=analysis.imageLimits.get(rec.id)||860;
+      if(image.naturalWidth<=limit)return false;
       checkedSizes.add(rec.id);
-      analysis.issues.push({id:rec.id,offset:rec.start,line:model.lineAt(rec.start),level:'warn',imageSize:true,message:`이미지 원본 너비가 ${image.naturalWidth}px예요. 가로 약 860px 이하를 권장해요.`});
+      const advice=limit>860?`표시 너비의 2배인 ${limit}px 이하를 권장해요.`:'가로 약 860px 이하를 권장해요. 고정 너비로 감싼 고해상도 이미지는 표시 너비의 2배까지 허용해요.';
+      analysis.issues.push({id:rec.id,offset:rec.start,line:model.lineAt(rec.start),level:'warn',imageSize:true,message:`이미지 원본 너비가 ${image.naturalWidth}px예요. ${advice}`});
       return true;
     }
     for(const image of doc.images)checkImageWidth(image);
@@ -551,10 +554,33 @@
   function readFile(accept,callback,maxMB=8){const input=$('fileInput');input.accept=accept;input.value='';input.onchange=async()=>{const file=input.files[0];if(!file)return;if(file.size>maxMB*1024*1024){toast(maxMB+'MB 이하 파일을 열어주세요.');return;}try{await callback(await file.text(),file.name);}catch(err){toast('파일을 읽지 못했어요: '+err.message);}};input.click();}
   function addComponent(type){
     flush();if(type==='music'){musicDialog();return;}
+    if(type==='photoBackground'){photoDialog();return;}
     if(type==='circleImage')toast('원형 자르기는 편집 미리보기용이에요. 게시용 사진은 원본 비율로 표시돼요.');
     const html=B.make(type,$('palette').value);
     if(!html.includes('data-arca-board')&&L.insert(html)){setRight('properties');return;}
     addHtml(html);
+  }
+  function photoDialog(){
+    showModal('사진 배경 추가',`<p>같은 게시글에 올린 사진의 HTML에서 src 주소를 끝까지 복사하세요. 배경을 유지할 숨김 이미지도 함께 넣어요.</p>
+      <label class="field">아카라이브 사진 주소<input id="photoUrl" placeholder="//ac.arca.live/…?expires=…&amp;key=…" autocomplete="off" spellcheck="false"></label>
+      <label class="field">사진 위 제목<input id="photoTitle" value="사진 위 제목" maxlength="160"></label>
+      <p id="photoNotice" class="muted" role="status">같은 글에 올린 사진인지는 직접 확인해 주세요. 주소가 만료되면 사진이 보이지 않을 수 있어요.</p>
+      <div class="modal-actions"><button type="button" id="insertPhoto" class="primary">사진 배경 넣기</button></div>`);
+    $('insertPhoto').onclick=()=>{
+      const src=C.arcaPhoto($('photoUrl').value.replace(/&amp;/gi,'&'));
+      if(!src){
+        $('photoNotice').textContent='ac.arca.live 사진 주소를 expires와 key까지 넣어주세요.';
+        $('photoUrl').focus();return;
+      }
+      const url=e(src),title=e($('photoTitle').value.trim())||'&nbsp;';
+      const html=`<div style="max-width:860px;margin:0 auto;background:url('${url}') 50% 50% / cover no-repeat;">
+  <div style="padding:220px 20px 32px;text-align:center;background:linear-gradient(to top,rgba(20,18,30,0.92),rgba(20,18,30,0.62) 32%,transparent 80%);">
+    <div style="font-size:22px;font-weight:700;color:#fff;">${title}</div>
+  </div>
+  <div style="font-size:0;line-height:0;"><img src="${url}" alt="" style="width:0px;height:0px;"></div>
+</div>`;
+      closeModal();addHtml(html);
+    };
   }
   function musicDialog(){
     showModal('음악 · VIDEO 추가','<p>아카라이브에 올린 MP4 주소를 넣으면 재생바가 생겨요. 유튜브 페이지 주소나 컴퓨터의 파일 경로는 사용할 수 없어요.</p><label class="field">MP4 주소<input id="musicUrl" type="url" placeholder="https://…/음악.mp4"></label><label class="field">곡 제목<input id="musicTitle" value="나의 사운드트랙" maxlength="160"></label><label class="check-row"><input id="musicLoop" type="checkbox" checked>반복 재생</label><label class="check-row"><input id="musicCompact" type="checkbox" checked>작은 재생바로 표시</label><div class="modal-actions"><button type="button" id="insertMusic" class="primary">음악 넣기</button></div>');

@@ -64,6 +64,8 @@
     const states=elements(doc).map(el=>{const st=doc.defaultView.getComputedStyle(el);return {el,bg:color(st.backgroundColor),ink:color(st.color),background:st.backgroundColor,image:st.backgroundImage};});
     for(const {el,bg,ink,background,image} of states){
       if(!bg||!ink)continue;
+      // Keep a signed photo as one layer. Computed URLs can resolve to file: in offline projects.
+      if(bright(bg)&&/^url\(/i.test(el.style.backgroundImage))continue;
       if(bright(bg)){
         const gradient=`linear-gradient(${background},${background})`;
         el.style.setProperty('background-image',image==='none'?gradient:image+','+gradient,el.style.getPropertyPriority('background-image'));

@@ -8,7 +8,7 @@
   };
   const specs=[
     ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악 · VIDEO'],
-    ['structure','hero','Aa','대문'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
+    ['structure','hero','Aa','대문'],['structure','photoBackground','▧','사진 배경'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
     ['text','heading','H','제목'],['text','paragraph','¶','본문'],['text','textFragment','Aa','글자 조각 · 부분 강조'],['text','quote','“','인용'],['text','list','≡','목록'],
     ['content','image','▧','이미지'],['content','circleImage','◉','원형 이미지'],['content','gallery','⊞','이미지 2×2'],['content','table','▤','정보 표'],['content','link','↗','링크 버튼'],['content','gradientLink','↗','그라데이션 테두리 버튼'],
     ['structure','rectangle','□','네모 도형'],['structure','circle','○','원 도형'],['text','textBox','T','텍스트 상자'],
