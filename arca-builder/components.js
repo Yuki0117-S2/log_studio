@@ -9,6 +9,8 @@
   const specs=[
     ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악 · VIDEO'],
     ['structure','hero','Aa','대문'],['structure','photoBackground','▧','사진 배경'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
+    ['structure','responsiveCards','▥','반응형 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
+    ['text','copyNote','¶','복사용 노트'],['text','highlighter','▰','여러 줄 형광펜'],
     ['text','heading','H','제목'],['text','paragraph','¶','본문'],['text','textFragment','Aa','글자 조각 · 부분 강조'],['text','quote','“','인용'],['text','list','≡','목록'],
     ['content','image','▧','이미지'],['content','circleImage','◉','원형 이미지'],['content','gallery','⊞','이미지 2×2'],['content','table','▤','정보 표'],['content','link','↗','링크 버튼'],['content','gradientLink','↗','그라데이션 테두리 버튼'],
     ['structure','rectangle','□','네모 도형'],['structure','circle','○','원 도형'],['text','textBox','T','텍스트 상자'],
@@ -33,9 +35,30 @@
       code:'<pre style="padding:16px;background:#ffffff;color:#000000;white-space:pre-wrap;">내용</pre>'
     }[type];
   }
+  // Keep the wrapping row separate from fixed two-column tables.
+  function cardRow(p,fold){
+    const row=`display:inline-flex;flex-wrap:wrap;align-items:${fold?'flex-start':'stretch'};gap:12px;width:100%;box-sizing:border-box;vertical-align:top;margin:14px 0;line-height:1.65;${font}`;
+    const cards=[p.accent,p.second,p.accent].map((accent,i)=>{
+      const style=`flex:1 1 190px;min-width:0;max-width:100%;box-sizing:border-box;border:1px solid ${p.border};border-top:4px solid ${accent};border-radius:12px;background:linear-gradient(135deg,${p.surface},${p.soft});color:${p.ink};background-color:rgba(0,0,0,0.004);`;
+      const label=['첫 번째','두 번째','세 번째'][i];
+      if(fold)return `<details style="${style}"><summary style="padding:14px 16px;font-weight:700;">${label} 선택지</summary><p style="margin:0;padding:0 16px 16px;">펼쳤을 때 보일 내용을 적으세요.</p></details>`;
+      return `<div style="${style}padding:16px;"><h3 style="margin:0 0 6px;font-size:17px;">${label} 카드</h3><p style="margin:0;font-size:15px;">소개할 내용을 적으세요.</p></div>`;
+    });
+    return `<div style="${row}">\n  ${cards.join('\n  ')}\n</div>`;
+  }
   function make(type,palette='minimal') {
     if(type==='numberedFold')return window.ArcaEasy.foldBlock();
     const p=palettes[palette]||palettes.minimal;
+    if(type==='responsiveCards'||type==='choiceCards')return cardRow(p,type==='choiceCards');
+    if(type==='copyNote')return `<div style="margin:16px 0;padding:18px;border:1px solid ${p.border};border-left:4px solid ${p.accent};border-radius:10px;line-height:1.75;${font}background:linear-gradient(135deg,${p.surface},${p.soft});color:${p.ink};background-color:rgba(0,0,0,0.004);">
+  <div style="font-size:17px;font-weight:700;">복사용 노트</div>
+  <div style="font-size:14px;margin:4px 0 12px;">아래 문단만 선택해 복사하세요.</div>
+  <p data-arca-note="true" style="margin:0;padding:14px;border:1px solid ${p.border};border-radius:8px;background:linear-gradient(${p.surface},${p.surface});">복사할 내용을 입력하세요.</p>
+</div>`;
+    if(type==='highlighter'){
+      const ink=({minimal:'#f4d9ec',lavender:'#dbdbf5',rose:'#f4d9ec',sand:'#f2e0c9',berry:'#f2cdde'})[palette]||p.soft;
+      return `<div style="margin:12px 0;line-height:2.25;${font}"><span style="box-decoration-break:clone;padding:3px 8px;border-radius:8px;background:linear-gradient(120deg,${p.soft},${ink});color:${p.ink};background-color:rgba(0,0,0,0.004);">여러 줄에 걸쳐 강조할 문장을 입력하세요.</span></div>`;
+    }
     if(palette==='minimal'&&minimal(type))return minimal(type);
     const base=`color:${p.ink};${font}`;
     const t={

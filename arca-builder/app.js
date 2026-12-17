@@ -292,21 +292,31 @@
     $('selectedTag').textContent='<'+tag+'>';$('selectedLabel').textContent=C.label(selected);
     const live=frameReady&&renderedModel===model?frame.contentDocument.querySelector(`[${model.attr}="${selected.id}"]`):null;
     let html=(D.kind(el)?D.panel(selected,live)+L.panel():L.panel()+D.panel(selected,live))+window.ArcaVisual.spacing(selected,model,live)+window.ArcaVisual.fontPanel(selected,live);
-    if(!C.VOID.has(tag)&&!['video','iframe'].includes(tag)&&!el.hasAttribute('data-arca-board')&&!D.kind(el)&&el.children.length===0)html=`<label class="field">내용<textarea id="textValue" data-text="true" rows="3">${e(el.textContent)}</textarea><span class="field-help">입력하면 코드와 미리보기에 바로 반영돼요.</span></label>${['▶','◀','▲','▼'].includes(el.textContent.trim())?'<div class="design-buttons">'+['◀','▲','▼','▶'].map(x=>`<button type="button" data-symbol="${x}" aria-label="삼각형 ${x} 방향">${x}</button>`).join('')+'</div>':''}`+html;
+    const note=tag==='p'&&el.hasAttribute('data-arca-note')&&[...el.childNodes].every(n=>n.nodeType===3||n.localName==='br');
+    if(note){
+      const value=[...el.childNodes].map(n=>n.localName==='br'?'\n':n.textContent).join('');
+      html=`<label class="field">복사용 본문<textarea id="textValue" data-text="note" rows="6">${e(value).replace(/^\n/,'\n\n')}</textarea><span class="field-help">엔터로 줄을 나눠요. 제목과 안내는 본문에 포함되지 않아요.</span></label>`+html;
+    }else if(!C.VOID.has(tag)&&!['video','iframe'].includes(tag)&&!el.hasAttribute('data-arca-board')&&!D.kind(el)&&el.children.length===0)html=`<label class="field">내용<textarea id="textValue" data-text="true" rows="3">${e(el.textContent)}</textarea><span class="field-help">입력하면 코드와 미리보기에 바로 반영돼요.</span></label>${['▶','◀','▲','▼'].includes(el.textContent.trim())?'<div class="design-buttons">'+['◀','▲','▼','▶'].map(x=>`<button type="button" data-symbol="${x}" aria-label="삼각형 ${x} 방향">${x}</button>`).join('')+'</div>':''}`+html;
     else if(!C.VOID.has(tag))html+='<p class="muted">안쪽 글자를 바꾸려면 해당 문장을 선택하세요.<br>이 요소 전체는 아래 ‘내부 HTML’에서 편집해요.</p>';
     if(tag==='img')html+=`<div class="inspector-image"><img id="selectedImageThumb" alt="선택 이미지 미리보기"><span id="selectedImageState" class="muted">주소를 확인하는 중…</span><button id="enlargeSelectedImage" class="wide">이미지 크게 보기</button></div>`+(A.idOf(el.getAttribute('src'))?field('게시용 주소','data-arca-publish',el.getAttribute('data-arca-publish'),'text','원본으로 미리봐요. 이 주소는 게시용 HTML에 들어가요.'):field('이미지 주소','src',el.getAttribute('src'),'text','https:// 또는 //로 시작하는 이미지 주소를 넣어주세요.'))+field('이미지 설명','alt',el.getAttribute('alt'));
     if(tag==='a')html+=field('링크 주소','href',el.getAttribute('href'),'text')+`<label class="check-row"><input type="checkbox" data-check="target" ${el.target==='_blank'?'checked':''}>새 탭에서 열기</label>`;
     if(tag==='video'||tag==='iframe')html=field('미디어 주소','src',el.getAttribute('src'),'url')+html;
     if(tag==='video')html+=`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">미리보기의 재생바를 눌러 재생해요. 주소가 만료되거나 접근이 제한되면 새 주소로 바꿔 주세요.</p>`;
-    if(tag==='details')html+=`<label class="check-row"><input type="checkbox" data-check="open" ${el.hasAttribute('open')?'checked':''}>처음부터 펼쳐 놓기</label>`;
+    if(tag==='details')html+=`<label class="check-row"><input type="checkbox" data-check="open" ${el.hasAttribute('open')?'checked':''}>원본에서 펼쳐 놓기</label><p class="field-help">게시 후에는 닫힌 상태로 시작할 수 있어요.</p>`;
     html+=`<details open class="inspector-section"><summary>글자 · 색상</summary><div class="field-row">${styleField('글자 크기','font-size',st.fontSize,'15px')}${styleField('줄 간격','line-height',st.lineHeight,'1.8')}</div><div class="field-row"><label class="field">정렬<select data-style="text-align"><option value="">상속</option>${['left','center','right','justify'].map((x,i)=>`<option value="${x}" ${st.textAlign===x?'selected':''}>${['왼쪽','가운데','오른쪽','양쪽'][i]}</option>`).join('')}</select></label>${styleField('글자 두께','font-weight',st.fontWeight,'400 / 700')}</div>${colorField('글자색','color',st.color)}${colorField('배경색','background-color',st.backgroundColor)}${styleField('배경 · 그라데이션','background',st.background,'linear-gradient(…)')}<div class="swatches" aria-label="추천 배경색">${['#8888CC','#DDAACC','#CCAA88','#BB6688'].map(c=>`<button style="background:${c}" data-swatch="${c}" title="배경색 ${c}" aria-label="배경색 ${c}"></button>`).join('')}</div></details>`;
     html+=`<details open class="inspector-section"><summary>크기 · 여백</summary><div class="field-row">${styleField('너비','width',st.width,'100%')}${styleField('최대 너비','max-width',st.maxWidth,'900px')}${styleField('높이','height',st.height,'auto')}${styleField('둥근 모서리','border-radius',st.borderRadius,'8px')}</div>${styleField('안쪽 여백','padding',st.padding,'20px / 20px 24px')}${styleField('바깥 여백','margin',st.margin,'20px 24px')}${styleField('테두리','border',st.border,'1px solid #000000')}${styleField('그림자','box-shadow',st.boxShadow,'0 4px 16px rgba(0,0,0,0.1)')}</details>`;
     if(['td','th'].includes(tag))html+=`<div class="field-row">${field('가로 칸 수','colspan',el.getAttribute('colspan'),'number')}${field('세로 칸 수','rowspan',el.getAttribute('rowspan'),'number')}</div>`;
     // Keep the common text controls above geometry and advanced CSS fields.
     html=html.replace(/<details open class="(inspector-section(?: quick-font| quick-spacing)?)">/g,'<details class="$1">');
     const contentEnd=html.indexOf('</label>');
-    if(html.startsWith('<label class="field">내용')&&contentEnd>=0)html=html.slice(0,contentEnd+8)+E.textPanel(selected,live)+html.slice(contentEnd+8);
+    if((note||html.startsWith('<label class="field">내용'))&&contentEnd>=0)html=html.slice(0,contentEnd+8)+E.textPanel(selected,live)+html.slice(contentEnd+8);
     else html=E.textPanel(selected,live)+html;
+    if(tag==='td'||tag==='th'){
+      const options=mergeOptions(el);
+      html=`<details open class="inspector-section"><summary>표 칸 합치기</summary>
+        <div class="field-row"><button type="button" data-merge="right" ${options.right?'':'disabled'}>오른쪽과 합치기</button><button type="button" data-merge="down" ${options.down?'':'disabled'}>아래와 합치기</button></div>
+        <p class="field-help">같은 표 구역에서 맞닿은 변의 길이가 같은 칸끼리 합쳐요. 두 내용은 줄로 나누고 선택한 칸의 서식을 써요.</p></details>`+html;
+    }
     $('inspectorFields').innerHTML=E.foldPanel(selected,model)+window.ArcaVisual.imagePanel(selected)+window.ArcaVisual.surfacePanel(selected,live)+window.ArcaEffects.panel(selected)+html;$('innerHtml').value=source.slice(selected.openEnd,selected.closeStart);$('innerHtml').disabled=C.VOID.has(tag);$('applyInner').disabled=C.VOID.has(tag);
     if(tag==='img'&&st.borderRadius==='50%'){
       const note=document.createElement('p');note.className='field-help';
@@ -504,9 +514,55 @@
       if(url&&(C.safeUrl(url,'media')||A.validData(url)))thumb.src=url;else{thumb.hidden=true;status.textContent='이미지 주소를 넣어주세요.';}
       $('enlargeSelectedImage').onclick=()=>imageViewer(url,el.getAttribute('alt')||'이미지');
   }
+  // Work within a row group. Track occupied columns so earlier rowspans
+  // never cause a vertical merge with the wrong neighbour.
+  function mergeOptions(cell){
+    const group=cell.parentElement?.parentElement;
+    if(!group?.matches('thead,tbody,tfoot'))return {};
+    const occupied=[],slots=[];
+    let current;
+    for(const [y,row] of Array.from(group.rows).entries()){
+      let x=0;
+      for(const node of row.cells){
+        while(occupied[x]>y)x++;
+        const w=node.colSpan,h=node.rowSpan||group.rows.length-y;
+        if(x+w>1000||y+h>group.rows.length)return {};
+        for(let i=x;i<x+w;i++){
+          if(occupied[i]>y)return {};
+          occupied[i]=y+h;
+        }
+        const rec=model.byId.get(node.getAttribute(model.attr));
+        if(!rec||rec.implicit)return {};
+        const slot={x,y,w,h,rec};
+        slots.push(slot);
+        if(node===cell)current=slot;
+        x+=w;
+      }
+    }
+    if(!current)return {};
+    const {x,y,w,h}=current;
+    return {current,
+      right:slots.find(s=>s.x===x+w&&s.y===y&&s.h===h),
+      down:slots.find(s=>s.x===x&&s.y===y+h&&s.w===w)};
+  }
+  function mergeCells(direction){
+    flush();
+    if(selectedIds.size!==1||!selected?.el.matches('td,th'))return;
+    const options=mergeOptions(selected.el),other=options[direction];
+    if(!other||other.rec.start<selected.end)return;
+    const attrs=direction==='right'?{colspan:options.current.w+other.w}:{rowspan:options.current.h+other.h};
+    const left=source.slice(selected.openEnd,selected.closeStart);
+    const right=source.slice(other.rec.openEnd,other.rec.closeStart);
+    const merged=C.openingWith(selected,attrs)+left+(left.trim()&&right.trim()?'<br>':'')+right;
+    const next=C.patch(source,other.rec.start,other.rec.end,'');
+    backup('표 칸 합치기 전');
+    commit(C.patch(next,selected.start,selected.closeStart,merged),'표 칸 합치기 · Ctrl Z로 되돌리기','command',selected.start);
+  }
   function updateProperty(input){
     flush();if(!selected)return;if(selectedIds.size>1){updateBatchColor(input);return;}const r=selected;let attrs={},next;
-    if(input.dataset.text){next=C.patch(source,r.openEnd,r.closeStart,e(input.value));commit(next,`${r.tag} 내용 변경`,'text:'+r.start,r.start,120);return;}
+    if(input.dataset.text){
+      const text=e(input.value);
+      next=C.patch(source,r.openEnd,r.closeStart,input.dataset.text==='note'?text.replace(/\r?\n/g,'<br>'):text);commit(next,`${r.tag} 내용 변경`,'text:'+r.start,r.start,120);return;}
     if(input.dataset.attr)attrs[input.dataset.attr]=input.value;
     if(input.dataset.check){const a=input.dataset.check;attrs[a]=input.checked?(a==='target'?'_blank':'open'):null;}
     if(input.dataset.style){const prop=input.dataset.style,el=r.el.cloneNode(false);if(input.value.trim()){el.style.setProperty(prop,input.value.trim());if(!el.style.getPropertyValue(prop)){toast('CSS 값을 확인해 주세요. 크기에는 px 또는 %가 필요해요.');return;}}else el.style.removeProperty(prop);attrs.style=el.getAttribute('style')||null;}
@@ -619,7 +675,7 @@
   function exportDialog(){flush();
     const missing=model.records.filter(r=>r.tag==='img'&&A.idOf(r.el?.getAttribute('src'))&&(!C.normalizeUrl(r.el.getAttribute('data-arca-publish'))||!C.safeUrl(r.el.getAttribute('data-arca-publish'),'media')));
     if(missing.length){showModal('게시용 주소 연결이 필요해요',`<p><strong>${missing.length}개 이미지</strong>에 게시용 주소가 없거나 올바르지 않아요. 배치는 보존돼 있어요.</p><div class="modal-actions"><button id="connectBeforeExport" class="primary">원본 이미지 · 주소 연결</button></div>`);$('connectBeforeExport').onclick=localImagesDialog;return;}
-    const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨/.test(x.message));
+    const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨|사라|바뀔 수|바꿔 출력/.test(x.message));
     const joiners=analysis.issues.filter(issue=>issue.kind==='zwj');
     showModal('게시용 HTML 내보내기',`<p><strong>편집 중인 원본은 유지해요.</strong> 아래 결과만 아카라이브에 붙여넣으세요.</p><div class="export-summary">차단 ${analysis.errors}건 · 주의 ${analysis.warnings}건${changes.length?'<ul>'+changes.slice(0,30).map(x=>'<li>'+e(x.message)+'</li>').join('')+'</ul>':'<br>가이드 기준 차단 요소를 찾지 못했어요.'}</div><textarea id="exportValue" class="modal-code output" readonly aria-label="게시용 HTML"></textarea><p class="muted" style="margin-top:12px">게시 후 실제 모양을 확인해 주세요. ‘프로젝트 저장’은 나중에 이어서 편집할 원본을 보관해요.</p><div class="modal-actions"><button id="exportDownload">HTML 파일 저장</button><button id="exportCopy" class="primary">게시용 HTML 복사</button></div>`);
     $('exportValue').insertAdjacentHTML('beforebegin','<label class="check-row"><input id="exportProtectColors" type="checkbox">색상 보호(시험) · 원본은 유지</label><p id="protectStatus" class="muted">밝은 단색 배경을 같은 색 그라데이션으로 바꿔요. 아카 저장·재접속 검증 전인 보정입니다.</p>');
@@ -820,6 +876,8 @@
   $('inspectorFields').addEventListener('change',ev=>{if(ev.target.id==='quickFont')previewFontChoice();});
   $('inspectorFields').addEventListener('input',ev=>{if(ev.target.id==='customFontName')previewFontChoice();});
   $('inspectorFields').addEventListener('click',ev=>{
+    const merge=ev.target.closest('[data-merge]');
+    if(merge){mergeCells(merge.dataset.merge);return;}
     const target=ev.target.closest('[data-space-target]');
     if(target){flush();select(model.byId.get(target.dataset.spaceTarget),{scrollPreview:true});return;}
     if(ev.target.closest('[data-apply-font]')){applyFont();return;}

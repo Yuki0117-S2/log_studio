@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const VOID = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
-  const ALLOWED = new Set('strong em u s del ins sub sup pre a img video iframe span div br hr p h1 h2 h3 h4 h5 h6 blockquote details summary ul ol li table thead tbody tfoot tr th td ruby rt time'.split(' '));
+  const ALLOWED = new Set('strong em u s del ins sub sup pre a img video iframe span div br hr p h1 h2 h3 h4 h5 h6 blockquote details summary ul ol li table thead tbody tr th td ruby rt time'.split(' '));
   const DROP = new Set('script style link meta base object embed template noscript input select textarea button audio source picture svg math'.split(' '));
   const BLOCK_PROP = /^(position|z-index|overflow(?:-.*)?|gap|row-gap|column-gap|grid(?:-.*)?|transform(?:-.*)?|animation(?:-.*)?|transition(?:-.*)?|opacity|filter|backdrop-filter|clip-path|mask(?:-.*)?|-webkit-.*|cursor|pointer-events|user-select|resize|writing-mode|content|mix-blend-mode|isolation|outline(?:-.*)?|flex(?:-.*)?|justify-content|align-items|align-content|place-.*)$/i;
   const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -269,6 +269,28 @@
     image.removeAttribute('data-arca-image-frame');
     image.setAttribute('style',imageStyle);
   }
+  // Guide `8-1A. Container declarations and declarations on direct children are distinct.
+  function inlineFlexRule(el,prop){
+    if(el.style.display==='inline-flex' && /^(?:flex-wrap|flex-direction|gap|row-gap|column-gap|justify-content|align-items)$/.test(prop))return true;
+    return el.parentElement?.style.display==='inline-flex' && /^(?:flex|flex-grow|flex-shrink|flex-basis)$/.test(prop);
+  }
+  function checkPersistence(el,tag,rec,add){
+    const warn=message=>add(rec,'warn',message);
+    if(el.hasAttribute('hidden'))warn('hidden 속성이 사라져 숨긴 내용이 게시될 수 있어요. 공개하지 않을 내용은 원본에서 빼세요.');
+    if(el.hasAttribute('contenteditable'))warn('contenteditable은 재편집 시 사라질 수 있어요. 복사할 본문은 별도 문단에 넣으세요.');
+    if(tag==='details'&&(el.hasAttribute('open')||el.hasAttribute('name')))warn('접기의 open·name이 사라지면 처음에 닫히거나 여러 개가 함께 열릴 수 있어요.');
+    if((tag==='ol'&&el.matches('[start],[reversed],[type]'))||(tag==='li'&&el.hasAttribute('value'))||
+        (['ol','li'].includes(tag)&&el.style.listStyleType))warn('목록 번호나 기호가 바뀔 수 있어요. 꼭 필요한 번호는 본문에 적으세요.');
+    if(tag==='th'&&el.hasAttribute('scope'))warn('표 머리글의 scope는 재편집 시 사라질 수 있어요.');
+    const st=el.style;
+    if([...st].some(prop=>prop.startsWith('--')))warn('CSS 변수 선언이 사라질 수 있어요. 중요한 크기와 색은 직접 지정하세요.');
+    if(['pre-wrap','pre-line'].includes(st.whiteSpace))warn(tag==='pre'?'pre 내용은 남아도 white-space가 사라져 긴 줄이 넘칠 수 있어요.':'white-space가 사라질 수 있어요. 줄바꿈은 <br>, 들여쓰기는 <pre>를 쓰세요.');
+    if(st.containerType||st.containerName)warn('크기 기준인 container-type·container-name이 사라질 수 있어요. 카드 폭을 다시 확인하세요.');
+    if(st.columnCount||st.columnWidth)warn('다단 설정이 사라져 한 단으로 보일 수 있어요. 반응형 카드를 사용해 보세요.');
+    if(st.backgroundBlendMode)warn('background-blend-mode가 사라질 수 있어요. 혼합할 색을 직접 지정하세요.');
+    if(st.getPropertyValue('padding-inline-start')||st.getPropertyValue('padding-inline-end')||st.getPropertyValue('border-inline-start-width')||st.getPropertyValue('margin-inline-start')||st.getPropertyValue('margin-inline-end'))warn('가로 여백이나 테두리가 사라질 수 있어요. 좌우 방향을 직접 지정하세요.');
+    if(tag==='table'&&st.tableLayout==='fixed')warn('table-layout:fixed가 사라지면 칸 너비가 달라질 수 있어요.');
+  }
   function analyze(model) {
     const issues = [];
     const photos=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
@@ -282,7 +304,7 @@
     const clean = model.doc.cloneNode(true);
     const comments = clean.createTreeWalker(clean,128), remove = []; while(comments.nextNode())remove.push(comments.currentNode);
     for(const comment of remove){add(null,'error','HTML 주석은 게시용 출력에서 제거돼요.');comment.remove();}
-    const normalize = {b:'strong',i:'em',strike:'s'};
+    const normalize = {b:'strong',i:'em',strike:'s',tfoot:'tbody'};
     for (let el of [...clean.querySelectorAll('*')]) {
       if (!el.isConnected) continue;
       const id = el.getAttribute(model.attr), rec = model.byId.get(id);
@@ -290,7 +312,12 @@
       if (!rec) continue;
       if (['html','head'].includes(tag)) continue;
       if (tag==='body') tag='div';
-      if (!ALLOWED.has(tag)) {
+      // `12-11 retained these specific structures. Do not unwrap their text
+      // (in particular, ruby fallback parentheses) or claim general support.
+      const observed=tag==='figure'||(tag==='figcaption'&&el.parentElement?.localName==='figure')||
+        (tag==='rp'&&el.parentElement?.localName==='ruby');
+      if(observed)add(rec,'warn',`<${tag}>는 재편집 사례에 남았어요. 게시 후 표시를 확인하세요.`);
+      if (!ALLOWED.has(tag)&&!observed) {
         if (normalize[tag]) {
           add(rec,'warn',`<${tag}>를 <${normalize[tag]}>로 바꿔 출력해요.`);
           const next = clean.createElement(normalize[tag]); for(const a of [...el.attributes]) next.setAttribute(a.name,a.value);
@@ -308,6 +335,8 @@
       }
       el.removeAttribute('data-arca-publish');
       el.removeAttribute('data-arca-gallery-item');
+      el.removeAttribute('data-arca-note');
+      checkPersistence(el,tag,rec,add);
       for(const a of [...el.attributes]) {
         const name=a.name.toLowerCase(),value=a.value;
         if(name===model.attr)continue;
@@ -372,9 +401,10 @@
         // Chromium exposes authored border-spacing as two internal WebKit longhands.
         // Inspect the authored declaration rather than flagging browser internals.
         if(/^(-webkit-border-horizontal-spacing|-webkit-border-vertical-spacing)$/.test(prop)&&!new RegExp('(?:^|;)\\s*'+prop+'\\s*:','i').test(rec.el.getAttribute('style')||''))continue;
-        if(BLOCK_PROP.test(prop)||(prop==='display'&&/^(flex|grid|inline-grid)$/i.test(value.trim()))||/url\s*\(|conic-gradient\s*\(/i.test(value)) {add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;}
+        if((BLOCK_PROP.test(prop)&&!inlineFlexRule(el,prop))||(prop==='display'&&/^(flex|grid|inline-grid)$/i.test(value.trim()))||/url\s*\(|conic-gradient\s*\(/i.test(value)) {add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;}
         if(tag==='a'&&!/^text-decoration(?:-(?:line|style|color|thickness))?$/.test(prop)){add(rec,'warn',`링크의 ${prop} 스타일을 제외해요. 모양은 링크 안쪽 span에 넣으세요.`);style.removeProperty(prop);continue;}
-        if(/var\s*\(|calc\s*\(|clamp\s*\(/i.test(value))add(rec,'warn',`${prop}의 함수 값은 실제 게시 환경에서 확인이 필요해요.`);
+        if(/var\s*\(/i.test(value))add(rec,'warn',`${prop}의 var()는 변수 선언이 사라지면 대체값을 쓰거나 무효가 돼요.`);
+        else if(/calc\s*\(|clamp\s*\(/i.test(value))add(rec,'warn',`${prop}의 함수 값은 실제 게시 환경에서 확인이 필요해요.`);
         if(prop==='float'&&!el.closest('summary'))add(rec,'warn','float 배치는 summary 밖에서 보장되지 않아요.');
         if(tag==='td'&&prop==='min-height')add(rec,'warn','빈 이미지 셀은 min-height보다 height를 사용하세요.');
       }
