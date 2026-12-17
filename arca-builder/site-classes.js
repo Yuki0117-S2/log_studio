@@ -1,0 +1,118 @@
+/* v7.1 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
+   The stylesheet below belongs exclusively to the builder's preview frame. */
+(() => {
+  'use strict';
+  const permitted = new Set((
+    'user-select-all user-select-none d-block d-none d-md-block d-md-none '+
+    'd-flex flex-column flex-md-row d-grid ratio ratio-1x1 ratio-4x3 ratio-16x9 ratio-21x9 '+
+    'position-relative position-absolute top-0 bottom-0 start-0 end-0 start-50 translate-middle-x pe-none '+
+    'overflow-hidden overflow-y-auto position-sticky sticky-top '+
+    'spinner-border spinner-grow spinner-border-sm spinner-grow-sm progress progress-bar progress-bar-striped progress-bar-animated '+
+    'user-recent emoticon blur'
+  ).split(' '));
+  const narrow='span.d-block.d-md-none',wide='span.d-none.d-md-block';
+  const scrollParent='span.overflow-y-auto';
+  function filter(el,rec,add){
+    const warn=msg=>add(rec,'warn',msg);
+    const kept=new Set(),removed=[];
+    for(const name of el.classList){
+      if(/^fr-/.test(name)||(el.localName==='span'&&permitted.has(name)))kept.add(name);
+      else removed.push(name);
+    }
+    const has=name=>kept.has(name);
+    const discard=(...names)=>{for(const name of names)if(kept.delete(name))removed.push(name);};
+    const parent=el.parentElement;
+    if(el.localName==='span'){
+      if(has('position-absolute')){
+        const frame=parent?.closest('span.position-relative');
+        if(!frame){
+          warn('절대 배치에는 바깥 span.position-relative가 필요해요.');
+          discard('position-absolute');
+        }else if(frame.style.width==='0px'||frame.style.height==='0px'){
+          warn('기준 상자의 크기가 0이라 안쪽 그림이 사라질 수 있어요.');
+        }else if(!frame.classList.contains('overflow-hidden')&&!frame.classList.contains('overflow-y-auto')){
+          warn('배치 요소가 상자 밖의 글이나 링크를 가리지 않는지 확인하세요.');
+        }
+      }
+      if(has('position-sticky')||has('sticky-top')){
+        const box=parent?.closest(scrollParent);
+        if(!box||![box.style.height,box.style.maxHeight].some(v=>parseFloat(v)>0||/^(?:calc|clamp|min|max)\(/.test(v))){
+          warn('고정 제목에는 높이를 지정한 span.overflow-y-auto가 필요해요.');
+          discard('position-sticky','sticky-top');
+        }
+      }
+      if(!has('position-absolute')&&!has('position-sticky'))discard('top-0','bottom-0','start-0','end-0','start-50','translate-middle-x');
+      if(!has('start-50'))discard('translate-middle-x');
+      if(has('pe-none')&&(el.textContent.trim()||el.querySelector('a,summary,details,img,video')))discard('pe-none');
+      if(has('user-select-none')&&!parent?.closest('summary'))discard('user-select-none');
+      if(has('user-select-all')){
+        if(el.querySelector('details details,span.user-select-all'))warn('중첩 선택은 닫힌 내용까지 복사될 수 있어요. 같은 깊이의 접기로 나누세요.');
+        if(el.textContent.includes('\u00a0'))warn('복사 영역의 장식 공백이 평문에 남을 수 있어요.');
+        if(el.querySelector('summary')&&[...el.querySelectorAll('summary')].some(s=>!s.querySelector('span.user-select-none')))warn('옵션 제목이 복사될 수 있어요. 제목 글자를 span.user-select-none으로 감싸세요.');
+      }
+      if(has('d-block')||has('d-none')||has('d-md-block')||has('d-md-none')){
+        const small=el.matches(narrow)&&el.nextElementSibling?.matches(wide);
+        const large=el.matches(wide)&&el.previousElementSibling?.matches(narrow);
+        if(!small&&!large||small&&large){
+          warn('창 너비별 문구는 좁은 창과 넓은 창용 span을 순서대로 나란히 두세요.');
+          discard('d-block','d-none','d-md-block','d-md-none');
+        }else if(small)discard('d-none','d-md-block');
+        else discard('d-block','d-md-none');
+      }
+      if(!has('d-flex'))discard('flex-column','flex-md-row');
+      if(!has('ratio'))discard('ratio-1x1','ratio-4x3','ratio-16x9','ratio-21x9');
+      if(!has('spinner-border'))discard('spinner-border-sm');
+      if(!has('spinner-grow'))discard('spinner-grow-sm');
+      if(!parent?.matches('span.progress'))discard('progress-bar');
+      if(!has('progress-bar'))discard('progress-bar-striped','progress-bar-animated');
+      if(!has('progress-bar-striped'))discard('progress-bar-animated');
+      if(!has('emoticon')||!has('blur')||!parent?.closest('span.user-recent'))discard('emoticon','blur');
+      if(has('blur')&&!parent.closest('span.user-recent').parentElement?.querySelector('details'))warn('터치 화면에서도 읽을 수 있도록 흐림 효과 옆에 접기를 추가하세요.');
+    }
+    if(removed.length)warn('이 위치에서 지원하지 않는 클래스는 게시용 출력에서 제외돼요. '+removed.join(' '));
+    if(kept.size)el.setAttribute('class',[...kept].join(' '));else el.removeAttribute('class');
+  }
+
+  const css=`
+    span.user-select-all{user-select:all!important}
+    span.user-select-none{user-select:none!important}
+    span.d-block{display:block!important}span.d-none{display:none!important}
+    span.d-flex{display:flex!important}span.d-grid{display:grid!important}
+    span.flex-column{flex-direction:column!important}
+    @media(min-width:768px){
+      span.d-md-block{display:block!important}span.d-md-none{display:none!important}
+      span.flex-md-row{flex-direction:row!important}
+    }
+    span.ratio{position:relative;display:block;width:100%;aspect-ratio:1}
+    span.ratio-4x3{aspect-ratio:4/3}span.ratio-16x9{aspect-ratio:16/9}span.ratio-21x9{aspect-ratio:21/9}
+    span.ratio>*{position:absolute;inset:0;width:100%;height:100%}
+    span.position-relative{position:relative!important}
+    span.position-relative span.position-absolute{position:absolute!important;max-width:100%}
+    span.top-0,span.sticky-top{top:0!important}span.bottom-0{bottom:0!important}
+    span.start-0{left:0!important}span.end-0{right:0!important}span.start-50{left:50%!important}
+    span.translate-middle-x{transform:translateX(-50%)!important}
+    span.overflow-hidden{overflow:hidden!important}span.overflow-y-auto{overflow-y:auto!important}
+    span.overflow-y-auto :is(span.position-sticky,span.sticky-top){position:sticky!important;z-index:1}
+    span.progress{display:flex;height:16px;border-radius:8px;overflow:hidden;background-color:#e7e6f0}
+    span.progress>span.progress-bar{display:block;height:100%;background-color:#8888CC}
+    span.progress-bar-striped{background-image:linear-gradient(45deg,#ffffff45 25%,transparent 25% 50%,#ffffff45 50% 75%,transparent 75%);background-size:16px 16px}
+    span.spinner-border,span.spinner-grow{display:inline-block;vertical-align:middle;width:2em;height:2em;border-radius:50%;box-sizing:border-box}
+    span.spinner-border{border:.2em solid currentColor;border-right-color:transparent}
+    span.spinner-grow{background:currentColor}
+    span.spinner-border-sm,span.spinner-grow-sm{width:1em;height:1em}
+    @keyframes arcaStripe{to{background-position:16px 0}}
+    @keyframes arcaSpin{to{transform:rotate(360deg)}}
+    @keyframes arcaPulse{from{transform:scale(.2);opacity:0}to{transform:scale(1);opacity:1}}
+    @media(prefers-reduced-motion:no-preference){
+      span.progress-bar-animated{animation:arcaStripe 1s linear infinite}
+      span.spinner-border{animation:arcaSpin .8s linear infinite}
+      span.spinner-grow{animation:arcaPulse .8s ease infinite alternate}
+    }
+  `;
+  function preview(mode){
+    return '<style>'+css+(mode==='final'?
+      'span.pe-none{pointer-events:none!important}span.user-recent:not(:hover) span.emoticon.blur{filter:blur(5px)}':
+      'span.user-select-all,span.user-select-none{user-select:text!important}')+'</style>';
+  }
+  window.ArcaSite={filter,preview};
+})();

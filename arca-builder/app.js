@@ -110,6 +110,7 @@
     frame.srcdoc=C.previewHtml(model,analysis,mode,dark,localData);
     $('previewCaption').textContent=(mode==='edit'?'편집 미리보기':'게시 후 예상 · 근사치')+` · ${width}px`;
     $('previewHint').textContent=mode==='edit'?'Ctrl+클릭 = 여러 요소 선택 · 파일 놓기 = 이미지 넣기':(dark?'아카 다크 색상 처리 근사치':'가이드 기준 정리 결과')+(protectColors?' · 색상 보호(시험) 적용':'')+' · 실제 게시 후 확인';
+    if(analysis.clean.querySelector('span[class]:not([class^="fr-"])'))$('previewHint').textContent=mode==='edit'?'선택·흐림 효과는 게시 예상에서 확인하세요':'사이트 효과 근사치 · 실제 게시 후 확인';
     layoutFrame();
   }
   function bindFrame(details){
@@ -285,6 +286,74 @@
   function field(label,attr,value,type='text',help=''){return `<label class="field">${label}<input type="${type}" data-attr="${attr}" value="${e(value||'')}" ${type==='url'?'placeholder="https://…"':''}>${help?`<span class="field-help">${help}</span>`:''}</label>`;}
   function styleField(label,prop,value,placeholder=''){return `<label class="field">${label}<input data-style="${prop}" value="${e(value||'')}" placeholder="${placeholder}"></label>`;}
   function colorField(label,prop,value){const rgb=/^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/i.exec(value||'');const color=/^#[\da-f]{6}$/i.test(value||'')?value:rgb?'#'+rgb.slice(1,4).map(n=>Number(n).toString(16).padStart(2,'0')).join(''):(prop==='background-color'?'#ffffff':'#000000');return `<label class="field">${label}<span class="color-input"><input type="color" data-style="${prop}" value="${color}" aria-label="${label} 선택"><input type="text" data-style="${prop}" value="${e(value||'')}" placeholder="#000000 / transparent"></span></label>`;}
+  function sitePanel(el){
+    const section=(title,body)=>`<details open class="inspector-section"><summary>${title}</summary>${body}</details>`;
+    const field=(key,label,value)=>`<label class="field">${label}<input type="number" id="site-${key}" value="${value}" step="any" required></label>`;
+    if(el.matches('span.position-absolute')){
+      const right=el.classList.contains('end-0'),center=el.classList.contains('start-50'),bottom=el.classList.contains('bottom-0');
+      const x=parseFloat(right?el.style.marginRight:el.style.marginLeft)||0,y=parseFloat(bottom?el.style.marginBottom:el.style.marginTop)||0;
+      return section('자유 배치',`<div class="field-row"><label class="field">가로 기준<select id="site-side"><option value="start-0">왼쪽</option><option value="start-50" ${center?'selected':''}>가운데</option><option value="end-0" ${right?'selected':''}>오른쪽</option></select></label><label class="field">세로 기준<select id="site-edge"><option value="top-0">위</option><option value="bottom-0" ${bottom?'selected':''}>아래</option></select></label></div>
+        <div class="field-row">${field('x','가로 이동 (px)',x)}${field('y','세로 이동 (px)',y)}</div>
+        <button type="button" class="wide" data-site-action="place">위치 적용</button><p class="field-help">가장자리에서는 안쪽으로, 가운데에서는 오른쪽으로 이동해요. 반대 방향은 음수를 쓰세요.</p>`);
+    }
+    const bar=progressFor(el);
+    if(bar){
+      const pct=bar.style.width.endsWith('%')?parseFloat(bar.style.width):'';
+      return section('진행 막대',`<label class="field">진행률 (%)<input type="number" id="site-percent" value="${pct}" min="0" max="100" required></label><button type="button" class="wide" data-site-action="percent">진행률 적용</button>`);
+    }
+    if(el.matches('p[data-arca-note]')&&[...el.children].every(n=>n.localName==='br'))return section('기존 노트','<button type="button" class="wide" data-site-action="upgrade">한 번 클릭으로 선택하도록 변경</button>');
+    if(el.closest('span.user-select-all'))return '<p class="field-help">게시 예상에서 첫 줄을 한 번 클릭한 뒤 Ctrl+C로 복사해 보세요. 옵션이나 창 너비를 바꾸면 다시 선택하세요.</p>';
+    if(el.closest('[data-arca-pair]'))return '<p class="field-help">흐림 문구와 접기 안 문구를 함께 수정해요. 효과는 게시 예상에서 확인하세요.</p>';
+    return '';
+  }
+  function progressFor(el){
+    const row=el.closest('span.progress')||el.closest('details')?.querySelector(':scope > span.progress');
+    return row?.querySelector(':scope > span.progress-bar');
+  }
+  function siteAction(action){
+    flush();if(!selected?.el||selectedIds.size!==1)return;
+    const r=selected,el=r.el;
+    let next,message;
+    if(action==='place'&&el.matches('span.position-absolute')){
+      if(!$('site-x').reportValidity()||!$('site-y').reportValidity())return;
+      const side=$('site-side').value,edge=$('site-edge').value;
+      const clone=el.cloneNode(false);
+      clone.classList.remove('start-0','start-50','end-0','top-0','bottom-0','translate-middle-x');
+      clone.classList.add(side,edge);
+      if(side==='start-50')clone.classList.add('translate-middle-x');
+      clone.style.removeProperty('margin');
+      clone.style[side==='end-0'?'marginRight':'marginLeft']=$('site-x').valueAsNumber+'px';
+      clone.style[edge==='bottom-0'?'marginBottom':'marginTop']=$('site-y').valueAsNumber+'px';
+      next=C.patch(source,r.start,r.openEnd,C.openingWith(r,{class:clone.className,style:clone.style.cssText}));
+      message='배치 위치 변경';
+    }else if(action==='percent'){
+      const bar=progressFor(el),record=model.byId.get(bar?.getAttribute(model.attr));
+      if(!record||!$('site-percent').reportValidity())return;
+      const clone=bar.cloneNode(false),amount=$('site-percent').valueAsNumber+'%';
+      clone.style.width=amount;
+      next=C.patch(source,record.start,record.openEnd,C.openingWith(record,{style:clone.style.cssText}));
+      const label=bar.parentElement.previousElementSibling,caption=model.byId.get(label?.getAttribute(model.attr));
+      if(caption&&caption.end<=record.start&&!label.children.length&&/^진행률 \d+%$/.test(label.textContent))
+        next=C.patch(next,caption.openEnd,caption.closeStart,'진행률 '+amount);
+      message='진행률 변경';
+    }else if(action==='upgrade'&&el.matches('p[data-arca-note]')&&!r.implicit){
+      const clone=el.cloneNode(false);
+      clone.removeAttribute(model.attr);clone.removeAttribute('data-arca-note');
+      clone.classList.add('user-select-all');clone.style.display='block';
+      const start=clone.outerHTML.replace(/<\/p>$/,'').replace(/^<p\b/,'<span');
+      next=C.patch(source,r.start,r.end,start+source.slice(r.openEnd,r.closeStart)+'</span>');
+      message='복사용 노트 선택 방식 변경';
+    }else return;
+    if(next===source)return;
+    backup(message+' 전');commit(next,message,'command',r.start,0,selectionState());
+  }
+  function noteEdit(r,text){
+    const group=r.el.closest('[data-arca-pair="hint"]');
+    const pair=group?[...group.querySelectorAll(':scope > span.user-recent > span.emoticon.blur, :scope > details > div')]:[];
+    const targets=pair.length===2&&pair.includes(r.el)&&pair.every(n=>!n.children.length&&n.textContent===r.el.textContent)
+      ?pair.map(n=>model.byId.get(n.getAttribute(model.attr))).filter(Boolean):[r];
+    return targets.sort((a,b)=>b.start-a.start).reduce((s,item)=>C.patch(s,item.openEnd,item.closeStart,text),source);
+  }
   function renderInspector(){
     if(!selected?.el)return;const el=selected.el,st=el.style,tag=selected.tag;
     const expanded=new Map([...$('inspectorFields').querySelectorAll('details')].map(section=>[section.querySelector('summary')?.textContent,section.open]));
@@ -292,7 +361,7 @@
     $('selectedTag').textContent='<'+tag+'>';$('selectedLabel').textContent=C.label(selected);
     const live=frameReady&&renderedModel===model?frame.contentDocument.querySelector(`[${model.attr}="${selected.id}"]`):null;
     let html=(D.kind(el)?D.panel(selected,live)+L.panel():L.panel()+D.panel(selected,live))+window.ArcaVisual.spacing(selected,model,live)+window.ArcaVisual.fontPanel(selected,live);
-    const note=tag==='p'&&el.hasAttribute('data-arca-note')&&[...el.childNodes].every(n=>n.nodeType===3||n.localName==='br');
+    const note=(el.matches('p[data-arca-note]')||el.matches('span.user-select-all')||el.matches('span.user-select-all > span,span.user-select-all > details > div'))&&[...el.childNodes].every(n=>n.nodeType===3||n.localName==='br');
     if(note){
       const value=[...el.childNodes].map(n=>n.localName==='br'?'\n':n.textContent).join('');
       html=`<label class="field">복사용 본문<textarea id="textValue" data-text="note" rows="6">${e(value).replace(/^\n/,'\n\n')}</textarea><span class="field-help">엔터로 줄을 나눠요. 제목과 안내는 본문에 포함되지 않아요.</span></label>`+html;
@@ -317,7 +386,7 @@
         <div class="field-row"><button type="button" data-merge="right" ${options.right?'':'disabled'}>오른쪽과 합치기</button><button type="button" data-merge="down" ${options.down?'':'disabled'}>아래와 합치기</button></div>
         <p class="field-help">같은 표 구역에서 맞닿은 변의 길이가 같은 칸끼리 합쳐요. 두 내용은 줄로 나누고 선택한 칸의 서식을 써요.</p></details>`+html;
     }
-    $('inspectorFields').innerHTML=E.foldPanel(selected,model)+window.ArcaVisual.imagePanel(selected)+window.ArcaVisual.surfacePanel(selected,live)+window.ArcaEffects.panel(selected)+html;$('innerHtml').value=source.slice(selected.openEnd,selected.closeStart);$('innerHtml').disabled=C.VOID.has(tag);$('applyInner').disabled=C.VOID.has(tag);
+    $('inspectorFields').innerHTML=sitePanel(el)+E.foldPanel(selected,model)+window.ArcaVisual.imagePanel(selected)+window.ArcaVisual.surfacePanel(selected,live)+window.ArcaEffects.panel(selected)+html;$('innerHtml').value=source.slice(selected.openEnd,selected.closeStart);$('innerHtml').disabled=C.VOID.has(tag);$('applyInner').disabled=C.VOID.has(tag);
     if(tag==='img'&&st.borderRadius==='50%'){
       const note=document.createElement('p');note.className='field-help';
       note.textContent=el.hasAttribute('data-arca-image-frame')?'원형 자르기는 편집 미리보기용이에요. 게시용 HTML에는 원본 비율의 사진이 들어가요.':'기존 원형 이미지의 자르기는 아카라이브에 붙여넣으면 달라질 수 있어요.';
@@ -562,7 +631,7 @@
     flush();if(!selected)return;if(selectedIds.size>1){updateBatchColor(input);return;}const r=selected;let attrs={},next;
     if(input.dataset.text){
       const text=e(input.value);
-      next=C.patch(source,r.openEnd,r.closeStart,input.dataset.text==='note'?text.replace(/\r?\n/g,'<br>'):text);commit(next,`${r.tag} 내용 변경`,'text:'+r.start,r.start,120);return;}
+      next=noteEdit(r,input.dataset.text==='note'?text.replace(/\r?\n/g,'<br>'):text);commit(next,`${r.tag} 내용 변경`,'text:'+r.start,r.start,120);return;}
     if(input.dataset.attr)attrs[input.dataset.attr]=input.value;
     if(input.dataset.check){const a=input.dataset.check;attrs[a]=input.checked?(a==='target'?'_blank':'open'):null;}
     if(input.dataset.style){const prop=input.dataset.style,el=r.el.cloneNode(false);if(input.value.trim()){el.style.setProperty(prop,input.value.trim());if(!el.style.getPropertyValue(prop)){toast('CSS 값을 확인해 주세요. 크기에는 px 또는 %가 필요해요.');return;}}else el.style.removeProperty(prop);attrs.style=el.getAttribute('style')||null;}
@@ -876,6 +945,8 @@
   $('inspectorFields').addEventListener('change',ev=>{if(ev.target.id==='quickFont')previewFontChoice();});
   $('inspectorFields').addEventListener('input',ev=>{if(ev.target.id==='customFontName')previewFontChoice();});
   $('inspectorFields').addEventListener('click',ev=>{
+    const site=ev.target.closest('[data-site-action]');
+    if(site){siteAction(site.dataset.siteAction);return;}
     const merge=ev.target.closest('[data-merge]');
     if(merge){mergeCells(merge.dataset.merge);return;}
     const target=ev.target.closest('[data-space-target]');
@@ -919,7 +990,7 @@
     }
   }
   $('issues').onclick=ev=>{const b=ev.target.closest('[data-issue]');if(b)goToIssue(analysis.issues[Number(b.dataset.issue)]);};
-  const groups={design:'직접 디자인하기',structure:'구성',text:'글',content:'사진 · 콘텐츠',detail:'꾸미기'};
+  const groups={site:'아카라이브 · 선택과 효과',design:'직접 디자인하기',structure:'구성',text:'글',content:'사진 · 콘텐츠',detail:'꾸미기'};
   $('library').innerHTML=Object.entries(groups).map(([key,label])=>`<h3 class="library-group">${label}</h3><div class="component-grid">${B.specs.filter(s=>s[0]===key).map(s=>`<button class="component-button" data-component="${s[1]}"><span>${e(s[2])}</span>${s[3]}</button>`).join('')}</div>`).join('');
   $('library').onclick=ev=>{const b=ev.target.closest('[data-component]');if(!b)return;addComponent(b.dataset.component);};
   document.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>addComponent(b.dataset.quick));

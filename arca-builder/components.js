@@ -10,7 +10,9 @@
     ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악 · VIDEO'],
     ['structure','hero','Aa','대문'],['structure','photoBackground','▧','사진 배경'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
     ['structure','responsiveCards','▥','반응형 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
-    ['text','copyNote','¶','복사용 노트'],['text','highlighter','▰','여러 줄 형광펜'],
+    ['site','copyNote','¶','복사용 노트'],['site','optionNote','☑','옵션 조립 노트'],['site','widthNote','↔','창 너비별 노트'],
+    ['site','scrollNote','↕','고정 제목 스크롤'],['site','progressBar','▰','진행 막대'],['site','hoverHint','◌','흐림 효과'],['site','anchorScene','⊹','자유 배치'],
+    ['text','highlighter','▰','여러 줄 형광펜'],
     ['text','heading','H','제목'],['text','paragraph','¶','본문'],['text','textFragment','Aa','글자 조각 · 부분 강조'],['text','quote','“','인용'],['text','list','≡','목록'],
     ['content','image','▧','이미지'],['content','circleImage','◉','원형 이미지'],['content','gallery','⊞','이미지 2×2'],['content','table','▤','정보 표'],['content','link','↗','링크 버튼'],['content','gradientLink','↗','그라데이션 테두리 버튼'],
     ['structure','rectangle','□','네모 도형'],['structure','circle','○','원 도형'],['text','textBox','T','텍스트 상자'],
@@ -46,15 +48,45 @@
     });
     return `<div style="${row}">\n  ${cards.join('\n  ')}\n</div>`;
   }
+  function siteBlock(type,p){
+    const border=`border:1px solid ${p.border};border-radius:12px;`;
+    const paper=`background:linear-gradient(135deg,${p.surface},${p.soft});color:${p.ink};background-color:rgba(0,0,0,0.004);`;
+    const card=`margin:16px 0;padding:18px;${border}border-left:4px solid ${p.accent};line-height:1.75;${font}${paper}`;
+    const box=`display:block;padding:14px;${border}background:linear-gradient(${p.surface},${p.surface});`;
+    const note=(title,hint,body)=>`<div style="${card}">
+  <div style="font-size:17px;font-weight:700;">${title}</div>
+  <div style="font-size:14px;margin:4px 0 12px;">${hint}</div>
+  <span class="user-select-all" style="${box}">${body}</span>
+</div>`;
+    const line=(text,bold=false)=>`<span style="display:block;${bold?'font-weight:700;':''}">${text}</span>`;
+    const option=(label,text,accent)=>`<details style="margin:8px 0;"><summary style="padding:5px 10px;border-left:3px solid ${accent};"><span class="user-select-none">${label}</span></summary><div style="padding:6px 12px;">${text}</div></details>`;
+    switch(type){
+      case 'copyNote':return note('복사용 노트','본문을 한 번 클릭한 뒤 Ctrl+C로 복사하세요. 선택이 안 되면 직접 드래그하세요.','복사할 내용을 입력하세요.');
+      case 'optionNote':return note('옵션 조립 노트','필요한 항목을 펼치고 굵은 첫 줄을 클릭한 뒤 Ctrl+C로 복사하세요.',
+        line('당신은 여행자의 길잡이입니다.',true)+
+        option('말투','짧고 부드러운 존댓말로 말합니다.',p.accent)+
+        option('배경','밤 기차가 바닷가 역에 도착했습니다.',p.second)+
+        line('여행자의 대답을 기다립니다.'));
+      case 'widthNote':return note('창 너비별 노트','첫 줄을 클릭한 뒤 Ctrl+C로 복사하세요. 창 크기를 바꾸면 다시 선택하세요.',
+        line('여행 안내',true)+'<span class="d-block d-md-none">좁은 창에 표시할 문장입니다.</span><span class="d-none d-md-block">넓은 창에 표시할 문장입니다.</span>'+line('즐거운 여행 되세요.'));
+      case 'scrollNote':return `<span class="overflow-y-auto position-relative" style="display:block;margin:16px 0;height:168px;${border}${paper}${font}line-height:1.75;">
+  <span class="sticky-top" style="display:block;padding:10px 16px;border-bottom:2px solid ${p.accent};background:linear-gradient(${p.surface},${p.surface});font-weight:700;">여행 기록</span>
+  ${['첫 역에서 작은 지도 한 장을 받았다.','창밖으로 바다가 보이기 시작했다.','낯선 역에 잠시 내려 바람을 쐬었다.','다음 목적지에 작은 별을 그렸다.'].map(text=>`<span style="display:block;padding:12px 16px;">${text}</span>`).join('\n  ')}
+</span>`;
+      case 'progressBar':return `<details style="${card}"><summary style="font-weight:700;">진행 상황 보기</summary><div style="margin:10px 0 6px;">진행률 65%</div><span class="progress" style="height:14px;background:linear-gradient(#e7e6f0,#e7e6f0);"><span class="progress-bar progress-bar-striped progress-bar-animated" style="width:65%;background-color:${p.ink};">&nbsp;</span></span></details>`;
+      case 'hoverHint':return `<div data-arca-pair="hint" style="${card}"><span class="user-recent">마우스를 올려 확인하세요 · <span class="emoticon blur">푸른 봉투</span></span><details style="margin-top:10px;"><summary>글자로 확인하기</summary><div style="padding:8px 0;">푸른 봉투</div></details></div>`;
+      case 'anchorScene':return `<span class="position-relative overflow-hidden" style="display:block;height:160px;margin:16px 0;border-radius:14px;background:linear-gradient(150deg,#242440,#484879);${font}">
+  <span class="position-absolute top-0 start-50 translate-middle-x pe-none" style="display:block;width:48px;height:48px;margin-top:26px;border-radius:50%;background:linear-gradient(145deg,#fff4d9,#DDAACC);box-shadow:0 0 22px #DDAACC66;font-size:0;line-height:0;">&nbsp;</span>
+  <span class="position-absolute bottom-0 start-50 translate-middle-x" style="display:block;margin-bottom:24px;color:#fff;font-size:18px;font-weight:700;">달빛 정거장</span>
+</span>`;
+    }
+  }
   function make(type,palette='minimal') {
     if(type==='numberedFold')return window.ArcaEasy.foldBlock();
     const p=palettes[palette]||palettes.minimal;
     if(type==='responsiveCards'||type==='choiceCards')return cardRow(p,type==='choiceCards');
-    if(type==='copyNote')return `<div style="margin:16px 0;padding:18px;border:1px solid ${p.border};border-left:4px solid ${p.accent};border-radius:10px;line-height:1.75;${font}background:linear-gradient(135deg,${p.surface},${p.soft});color:${p.ink};background-color:rgba(0,0,0,0.004);">
-  <div style="font-size:17px;font-weight:700;">복사용 노트</div>
-  <div style="font-size:14px;margin:4px 0 12px;">아래 문단만 선택해 복사하세요.</div>
-  <p data-arca-note="true" style="margin:0;padding:14px;border:1px solid ${p.border};border-radius:8px;background:linear-gradient(${p.surface},${p.surface});">복사할 내용을 입력하세요.</p>
-</div>`;
+    const site=siteBlock(type,p);
+    if(site)return site;
     if(type==='highlighter'){
       const ink=({minimal:'#f4d9ec',lavender:'#dbdbf5',rose:'#f4d9ec',sand:'#f2e0c9',berry:'#f2cdde'})[palette]||p.soft;
       return `<div style="margin:12px 0;line-height:2.25;${font}"><span style="box-decoration-break:clone;padding:3px 8px;border-radius:8px;background:linear-gradient(120deg,${p.soft},${ink});color:${p.ink};background-color:rgba(0,0,0,0.004);">여러 줄에 걸쳐 강조할 문장을 입력하세요.</span></div>`;
