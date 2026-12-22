@@ -28,8 +28,179 @@
   function presetCard(p){return `<article class="preset-card"><button class="thumbnail" data-action="new-log" data-id="${e(p.id)}" aria-label="${e(p.name)} 프리셋으로 로그 쓰기"><iframe tabindex="-1" title="${e(p.name)} 디자인 썸네일" data-thumb="${e(p.id)}" sandbox=""></iframe></button><div class="card-name"><h3>${e(p.name)}</h3>${button(p.favorite?'★':'☆','favorite',`data-id="${e(p.id)}" aria-label="${e(p.name)} 즐겨찾기" aria-pressed="${!!p.favorite}"`,'star '+(p.favorite?'on':''))}</div><div class="card-meta">${e(p.description||'내 HTML 프리셋')}</div><div class="card-footer">${button('로그 쓰기 ↗','new-log',`data-id="${e(p.id)}"`,'text-button small')}${button('복제','duplicate-preset',`data-id="${e(p.id)}"`,'text-button small')}${button('⋯','preset-menu',`data-id="${e(p.id)}" aria-label="${e(p.name)} 관리"`,'text-button small')}</div></article>`;}
   function logsView(logs){if(!logs.length)return `<div class="empty"><div class="empty-symbol">✧</div><h3>첫 번째 이야기를 기다리고 있어요</h3><p>프리셋에서 ‘로그 쓰기’를 누르면 새 작업이 시작돼요.</p>${button('기본 프리셋으로 시작','new-log',`data-id="${e(state.presets[0]?.id||'')}"`,'soft')}</div>`;return `<div class="log-grid">${logs.map(l=>`<article class="log-card"><div class="row between"><h3>${e(l.title||'제목 없는 로그')}</h3>${button('⋯','log-menu',`data-id="${e(l.id)}" aria-label="로그 관리"`,'icon-button')}</div><p>${e(l.preset.name)} · ${new Date(l.updatedAt).toLocaleDateString('ko-KR')}</p><div class="row between"><span class="badge"><i class="dot"></i>저장한 작업</span>${button('이어서 쓰기 →','open-log',`data-id="${e(l.id)}"`,'text-button small')}</div></article>`).join('')}</div>`;}
   function hydrateThumbs(){document.querySelectorAll('[data-thumb]').forEach(frame=>{const p=state.presets.find(x=>x.id===frame.dataset.thumb);const sample=P.createLog(p);const html=p.design?window.PMDesign.render(sample,{placeholders:true}):P.render(sample);frame.srcdoc=P.documentHTML('<style>html,body{overflow:hidden}</style>'+html);const scale=frame.parentElement.clientWidth/640;frame.style.transform=`scale(${scale})`;});}
-  function editor(){const l=current();if(!l)return '';return `<div class="work-titlebar"><div><h1 id="editorHeading">${e(l.title||'제목 없는 로그')}</h1><div class="meta"><span id="presetLabel">${e(l.preset.name)}</span> ${button('교체','switch-preset','','text-button small')}<span class="badge">이 로그에만 적용</span></div></div><div class="work-actions">${button('새 로그','new-log',`data-id="${e(l.preset.id)}"`)}${button('프로젝트 저장 ↓','export-project')}${button('게시용 HTML','export-html','','primary')}</div></div><div class="mobile-switch">${button('입력','mobile-view','data-value="input"',mobilePreview?'':'soft')}${button('미리보기','mobile-view','data-value="preview"',mobilePreview?'soft':'')}</div><div class="workspace ${mobilePreview?'show-preview':''}"><section class="editor-panel"><div class="panel-tabs">${[['content','내용'],['images','이미지'],['style','모양']].map(([value,label])=>button(label,'editor-tab',`data-value="${value}"`,editorTab===value?'active':'')).join('')}</div><div class="panel-content">${editorTab==='content'?contentPanel(l):editorTab==='images'?imagesPanel(l):stylePanel(l)}</div></section>${previewPanel('editor-preview')}</div>`;}
-  function contentPanel(l){return `<div class="field-grid">${field(l.preset.design?.editor?.titleLabel||'로그 제목','title',l.title)}${!l.preset.design||l.preset.design.config.subtitle?field(l.preset.design?.editor?.subtitleLabel||'부제','subtitle',l.subtitle):''}</div><div class="row between section-heading"><h3>로그 원고</h3><span class="badge">통째로 붙여넣기</span></div><p class="field-hint" style="margin-bottom:12px">서술과 대사를 한 번에 넣으세요. 화자가 있는 대사도 함께 읽어드려요.</p>${findOpen?findPanel():''}<div class="format-toolbar">${button('<b>B</b>','format','data-format="bold" title="굵게"')}${button('<i>강조</i>','format','data-format="em"')}${button('구분선','format','data-format="hr"')}${button('접기','format','data-format="fold"')}${button('화자','format','data-format="speaker"')}${button('찾기·바꾸기','find','','spacer')}</div><textarea id="bodyInput" class="body-input" data-scene-body="${e(l.scenes[0].id)}" aria-label="전체 로그 원고" spellcheck="false">${e(l.scenes[0].body)}</textarea><div class="source-summary"><span id="charCount">${l.scenes.reduce((n,s)=>n+s.body.length,0).toLocaleString()}자 · ${l.scenes.length}개 장면</span>${button('문법 안내','syntax','','text-button small')}</div><div class="row between"><h3>${e(l.preset.design?.editor?.unit||'장면')}</h3>${button('+ '+(l.preset.design?.editor?.unit||'장면')+' 추가','add-scene','','text-button small')}</div><div class="scene"><div class="scene-bar"><span class="badge">01</span><input aria-label="첫 장면 이름" data-scene-title="${e(l.scenes[0].id)}" value="${e(l.scenes[0].title)}">${sceneButtons(l.scenes[0],0)}</div>${l.scenes[0].hidden?'<div class="note">이 장면은 출력에서 숨겨져 있어요.</div>':''}</div>${l.scenes.slice(1).map((s,i)=>`<details class="scene ${s.hidden?'hidden-scene':''}"><summary class="scene-bar"><span class="badge">${String(i+2).padStart(2,'0')}</span><span>${e(s.title)}</span><span class="spacer muted">${s.body.length}자 ${s.hidden?'· 숨김':''}</span></summary><div class="scene-body"><div class="row">${field('장면 이름','',s.title,'text',`data-scene-title="${e(s.id)}"`)}${sceneButtons(s,i+1)}</div><textarea data-scene-body="${e(s.id)}" aria-label="${e(s.title)} 원고">${e(s.body)}</textarea></div></details>`).join('')}${(l.preset.design?.editor&&l.preset.design.config.subtitle||l.preset.fields?.some(f=>f.role==='scene-subtitle'))?l.scenes.map((s,i)=>field((i+1)+'번 장면 부제','scenes.'+i+'.subtitle',s.subtitle||'')).join(''):''}${specialPanel(l)}${customPanel(l)}<details class="special"><summary>추가 링크 · 메모</summary>${field('추가 참고 링크','link',l.link,'url')}<label class="field"><span>추가 메모</span><textarea data-bind="note" rows="3">${e(l.note)}</textarea></label></details>${l.orphaned?.length?`<details class="special"><summary>보관 항목 <span class="badge pink">${l.orphaned.length}</span></summary><p class="field-hint">이전 프리셋의 전용 설정을 보존했어요. 같은 틀로 돌아가면 다시 연결돼요.</p>${l.orphaned.map(x=>`<div class="note" style="margin-top:8px">${e(x.name)} · 전용 설정 ${Object.keys(x.values||{}).length}개</div>`).join('')}</details>`:''}`;}
+  const folioLog = l=>window.PMFolio.isFolio(l.preset.kind);
+  // Profiles belong to the log and survive a change of layout.
+  function folioSelect(label,key,value,choices){
+    return '<label class="field"><span>'+e(label)+'</span><select data-bind="'+key+'">'+
+      choices.map(([k,name])=>'<option value="'+e(k)+'" '+(k===value?'selected':'')+'>'+e(name)+'</option>').join('')+'</select></label>';
+  }
+  function folioOptions(l){
+    const check=(key,label,on)=>`<label class="field row"><input type="checkbox" data-bind="${key}" ${on?'checked':''}> ${label}</label>`;
+    return `<details id="folioOptions" class="special"><summary>아카이브 · 태그 · 접기 설정</summary>
+      ${field('아카이브 표기','folioArchive',l.folioArchive,'text','placeholder="No. 01 · Selected Archive"')}
+      ${field('태그 (쉼표로 구분)','folioTags',l.folioTags,'text','placeholder="판타지, 로맨스"')}
+      ${folioSelect('처음 펼칠 장면','folioOpen',l.folioOpen||'default',[['default','디자인 기본'],['all','모두 펼침'],['first','첫 장면만 펼침'],['none','모두 접음']])}
+      <p class="field-hint">디자인 기본은 Reading Page에서 첫 장면만, 나머지는 모두 펼칩니다.</p>
+      ${check('folioNumbers','번호 표시',l.folioNumbers!==false)}
+      ${check('folioSpeakers','접기 제목에 화자 표시',l.folioSpeakers)}
+      ${check('folioTitles','접기 제목에 장면 이름 표시',l.folioTitles)}
+    </details>`;
+  }
+  function folioScene(l,i){
+    if(!folioLog(l))return '';
+    const s=l.scenes[i],key='scenes.'+i+'.';
+    const roles=[['auto','미지정'],['char','캐릭터'],['user','페르소나']];
+    (l.folioPeople||[]).slice(2).forEach((p,j)=>roles.push(['cast-'+j,'추가 인물 '+(j+1)]));
+    roles.push(['other','직접 입력']);
+    return `<div style="padding:10px 4px">
+      <div class="field-grid">${folioSelect('장면 화자',key+'folioRole',s.folioRole||'auto',roles)}
+      ${field('화자 이름 (선택)',key+'folioSpeaker',s.folioSpeaker,'text','placeholder="프로필 이름 사용"')}</div>
+      ${field('접기 제목 (선택)',key+'folioCaption',s.folioCaption,'text','placeholder="비우면 공통 설정 사용"')}
+      ${folioSelect('처음 표시 상태',key+'folioOpen',s.folioOpen||'inherit',[['inherit','공통 설정 사용'],['open','펼침'],['closed','접음']])}
+    </div>`;
+  }
+  function portraitControls(p,key){
+    return [['zoom','확대',100,200,100],['x','가로 위치',0,100,50],['y','세로 위치',0,100,25]].map(([k,label,min,max,base])=>
+      `<label class="range-row"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${k==='zoom'?5:1}" data-bind="${key+k}" value="${e(p[k]??base)}"><output data-range-value="${key+k}">${e(p[k]??base)}%</output></label>`).join('');
+  }
+  const folioAPI=window.PMFolio;
+  function portraitStatus(log,index){
+    const result=folioAPI.publishedPhoto(log,index);
+    return result.message||(result.url?'게시용 HTML에 가공된 사진을 사용합니다. 편집할 때는 원본이 유지됩니다.':'');
+  }
+  function showPortraitStatus(log){
+    document.querySelectorAll('[data-png-status]').forEach(el=>{
+      const i=Number(el.dataset.pngStatus);
+      const message=portraitStatus(log,i);
+      el.textContent=message;el.hidden=!message;
+      const button=el.closest('[data-person]').querySelector('[data-action="folio-png"]');
+      button.disabled=!P.url(log.folioPeople[i].src,true)||button.dataset.busy==='1';
+    });
+  }
+  function resetOriginal(person){
+    if(person.pngUrl)person.photoRevision=P.uid();
+  }
+  async function savePortrait(log,index,btn){
+    const p=log.folioPeople[index];
+    const name=['캐릭터','페르소나'][index]||'추가인물'+(index-1);
+    const filename=log.preset.name+'-'+name+'.png';
+    const msg=btn.closest('[data-person]').querySelector('[data-png-status]');
+    btn.dataset.busy='1';btn.disabled=true;
+    msg.hidden=false;msg.textContent='사진을 만드는 중입니다.';
+    try{
+      const blob=await folioAPI.portraitPng(log,index);
+      download(filename,blob,'image/png');
+      msg.textContent='PNG를 아카라이브에 올린 뒤 아래 칸에 이미지 주소를 붙여넣으세요.';
+    }catch(error){
+      msg.textContent=error.message;
+    }finally{
+      delete btn.dataset.busy;
+      btn.disabled=!P.url(p.src,true);
+    }
+  }
+  function photoNotice(log,doc,html){
+    if(!folioLog(log))return /data:image/.test(html)?'<div class="note sand" style="margin-bottom:12px">파일 이미지를 포함하고 있어요. 게시판이 파일 이미지 주소를 요구하면 먼저 이미지 탭에서 게시용 주소로 교체해 주세요.</div>':'';
+    const tips=[];
+    let embedded=0,stale=0;
+    for(const [i,p] of (log.folioPeople||[]).entries()){
+      const pub=folioAPI.publishedPhoto(log,i);
+      if(pub.message)stale++;
+      if(!pub.url&&/^data:image\//i.test(P.url(p.src,true)))embedded++;
+    }
+    if(stale)tips.push('가공 PNG 주소 '+stale+'개를 적용하지 못했습니다. 내용 → 프로필에서 변경된 설정과 주소를 확인하세요.');
+    if(embedded)tips.push('프로필 사진 '+embedded+'장이 파일로 포함돼 있습니다. 아카 게시 전 내용 → 프로필 · PROMPT · MODEL에서 사진 주소를 입력하세요. 자른 모양을 유지하려면 PNG를 저장하고 업로드한 뒤 가공 PNG 게시 주소를 연결하세요.');
+    if(doc.querySelectorAll('img[src^="data:image/" i]').length>embedded)
+      tips.push('본문이나 미디어에 파일 이미지가 포함돼 있습니다. 미디어 탭 또는 원고에서 게시용 주소로 교체하세요.');
+    return tips.length?'<div class="note sand" style="margin-bottom:12px">'+tips.join('<br>')+'</div>':'';
+  }
+  function profilePanel(l){
+    const people=l.folioPeople??=[{},{}];
+    const photo=(p,i)=>{
+      const key='folioPeople.'+i+'.',src=P.url(p.src,true),file=src.startsWith('data:'),notice=portraitStatus(l,i);
+      const label=i===0?'캐릭터':i===1?'페르소나':'추가 인물 '+(i-1);
+      return `<div style="border-top:1px solid #88888844;padding:14px 0" data-person="${i}">
+        <div class="row between"><h3>${label}</h3>${i>1?button('인물 삭제','folio-remove','data-index="'+i+'"','text-button small'):''}</div>
+        <div class="row wrap" style="margin:10px 0">
+          <img data-portrait="${i}" ${src?'src="'+e(src)+'"':'hidden'} alt="${label} 사진" style="width:54px;height:64px;object-fit:cover;border-radius:4px">
+          ${button(src?'사진 교체':'사진 선택','folio-upload','data-index="'+i+'"','soft')}
+          ${button('사진 비우기','folio-clear','data-index="'+i+'"','text-button small')}
+        </div>
+        ${field('사진 주소 (파일 대신 사용)',key+'src',file?'':src,'url','placeholder="https://…"')}
+        ${portraitControls(p,key)}
+        <div style="margin:10px 0 14px">
+          ${button('자른 사진 PNG 저장','folio-png','data-index="'+i+'"'+(src?'':' disabled'),'soft')}
+          <p class="field-hint" data-png-status="${i}" role="status" ${notice?'':'hidden'}>${e(notice)}</p>
+          ${field('가공 PNG 게시 주소 (선택)',key+'pngUrl',p.pngUrl||'','url','placeholder="https://… 또는 //ac.arca.live/…"')}
+        </div>
+        ${field('이름',key+'name',p.name)}
+        <label class="field"><span>소개</span><textarea rows="2" data-bind="${key}note">${e(p.note)}</textarea></label>
+      </div>`;
+    };
+    return `<details id="folioProfiles" class="special"><summary>프로필 · PROMPT · MODEL</summary>
+      <p class="field-hint">입력한 항목만 표시합니다. Reading Page에서 로그 제목을 비우면 두 인물의 이름을 제목으로 사용합니다.</p>
+      <p class="field-hint">아카라이브에서 모양과 확대 위치를 유지하려면 자른 사진을 PNG로 저장한 뒤 해당 글에 업로드하세요. 가공 PNG 게시 주소에 업로드한 이미지 주소를 넣으면 원본에 다시 확대를 적용하지 않습니다.</p>
+      ${people.map(photo).join('')}
+      ${button('+ 인물 추가','folio-add','','soft')}
+      <div style="margin-top:18px">${field('PROMPT','folioPrompt',l.folioPrompt)}${field('MODEL','folioModel',l.folioModel)}</div>
+    </details>`;
+  }
+  function updatePeople(l,index){
+    const panel=$('folioProfiles');
+    dirty();
+    if(!panel||current()!==l)return;
+    panel.outerHTML=profilePanel(l);
+    l.scenes.forEach((scene,i)=>{
+      const select=document.querySelector('select[data-bind="scenes.'+i+'.folioRole"]');
+      if(select){
+        const temp=document.createElement('div');
+        temp.innerHTML=folioScene(l,i);
+        select.replaceWith(temp.querySelector('select'));
+      }
+    });
+    $('folioProfiles').open=true;
+    if(index!=null)$('folioProfiles').querySelector('[data-person="'+index+'"] input[data-bind$=".name"]')?.focus();
+    updatePreview();
+  }
+  async function uploadPortrait(l,person,file){
+    if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||file.size>10*1024*1024)
+      return toast('10MB 이하 PNG·JPEG·WebP·GIF 파일을 선택해 주세요.');
+    const data=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(new Error('사진을 읽지 못했어요.'));
+      reader.readAsDataURL(file);
+    });
+    if(!l.folioPeople.includes(person))return;
+    resetOriginal(person);
+    person.src=data;
+    updatePeople(l);
+  }
+  function folioMedia(l){
+    const v=l.values;
+    const modes=[['image','이미지'],['youtube','유튜브 영상'],['none','없음']];
+    const picker='<label class="field"><span>제목 아래에 표시할 미디어</span><select data-bind="values.mode">'+modes.map(([id,name])=>`<option value="${id}" ${v.mode===id?'selected':''}>${name}</option>`).join('')+'</select></label>';
+    if(v.mode==='none')return picker+'<p class="field-hint">이미지와 영상, 설명을 모두 숨깁니다. 입력한 내용은 유지됩니다.</p>';
+    const caption=field('미디어 설명 (선택)','values.caption',v.caption);
+    if(v.mode==='image')return picker+caption+imagesPanel(l);
+    return picker+field('유튜브 주소','values.youtube',v.youtube,'url','placeholder="https://youtu.be/…"')+
+      '<p class="field-hint" id="folioHint" aria-live="polite">'+folioHint(v.youtube)+'</p>'+caption;
+  }
+  function folioHint(url){
+    if(url&&!window.PMFolio.videoId(url))return '영상 ID를 확인할 수 없어 내보내기에서 제외됩니다. 유튜브 영상 링크를 확인해 주세요.';
+    return '일반 영상, 공유 링크, Shorts 주소를 지원합니다. 게시판이 iframe을 차단하면 재생되지 않습니다.';
+  }
+  function folioStyle(l){
+    const s=l.style;
+    const fonts=['Noto Serif KR','Pretendard','Gowun Batang','Nanum Pen Script','Gaegu','Jua','Black Han Sans','Nanum Gothic Coding','JetBrains Mono'];
+    return '<datalist id="folioFonts">'+fonts.map(name=>'<option value="'+name+'"></option>').join('')+'</datalist>'+
+      field('제목 폰트','style.titleFont',s.titleFont,'text','list="folioFonts"')+
+      '<div class="field-grid">'+field('제목 크기 (px)','style.titleSize',s.titleSize,'number','min="9" max="96"')+
+      field('제목 색','style.heading',s.heading,'color')+field('대사 색','style.dialogue',s.dialogue,'color')+
+      field('대사 강조 배경','style.highlight',s.highlight,'color')+'</div>'+
+      field('본문 폰트','style.font',s.font,'text','list="folioFonts"');
+  }
+  function editor(){const l=current();if(!l)return '';return `<div class="work-titlebar"><div><h1 id="editorHeading">${e(l.title||'제목 없는 로그')}</h1><div class="meta"><span id="presetLabel">${e(l.preset.name)}</span> ${button('교체','switch-preset','','text-button small')}<span class="badge">이 로그에만 적용</span></div></div><div class="work-actions">${button('새 로그','new-log',`data-id="${e(l.preset.id)}"`)}${button('프로젝트 저장 ↓','export-project')}${button('게시용 HTML','export-html','','primary')}</div></div><div class="mobile-switch">${button('입력','mobile-view','data-value="input"',mobilePreview?'':'soft')}${button('미리보기','mobile-view','data-value="preview"',mobilePreview?'soft':'')}</div><div class="workspace ${mobilePreview?'show-preview':''}"><section class="editor-panel"><div class="panel-tabs">${[['content','내용'],['images',folioLog(l)?'미디어':'이미지'],['style','모양']].map(([value,label])=>button(label,'editor-tab',`data-value="${value}"`,editorTab===value?'active':'')).join('')}</div><div class="panel-content">${editorTab==='content'?contentPanel(l):editorTab==='images'?(folioLog(l)?folioMedia(l):imagesPanel(l)):stylePanel(l)}</div></section>${previewPanel('editor-preview')}</div>`;}
+  function contentPanel(l){return `<div class="field-grid">${field(l.preset.design?.editor?.titleLabel||'로그 제목','title',l.title)}${!l.preset.design||l.preset.design.config.subtitle?field(l.preset.design?.editor?.subtitleLabel||'부제','subtitle',l.subtitle):''}</div>${folioLog(l)?profilePanel(l)+folioOptions(l):''}<div class="row between section-heading"><h3>로그 원고</h3><span class="badge">통째로 붙여넣기</span></div><p class="field-hint" style="margin-bottom:12px">서술과 대사를 한 번에 넣으세요. 화자가 있는 대사도 함께 읽어드려요.</p>${findOpen?findPanel():''}<div class="format-toolbar">${button('<b>B</b>','format','data-format="bold" title="굵게"')}${button('<i>강조</i>','format','data-format="em"')}${button('구분선','format','data-format="hr"')}${button('접기','format','data-format="fold"')}${button('화자','format','data-format="speaker"')}${button('찾기·바꾸기','find','','spacer')}</div><textarea id="bodyInput" class="body-input" data-scene-body="${e(l.scenes[0].id)}" aria-label="전체 로그 원고" spellcheck="false">${e(l.scenes[0].body)}</textarea><div class="source-summary"><span id="charCount">${l.scenes.reduce((n,s)=>n+s.body.length,0).toLocaleString()}자 · ${l.scenes.length}개 장면</span>${button('문법 안내','syntax','','text-button small')}</div><div class="row between"><h3>${e(l.preset.design?.editor?.unit||'장면')}</h3>${button('+ '+(l.preset.design?.editor?.unit||'장면')+' 추가','add-scene','','text-button small')}</div><div class="scene"><div class="scene-bar"><span class="badge">01</span><input aria-label="첫 장면 이름" data-scene-title="${e(l.scenes[0].id)}" value="${e(l.scenes[0].title)}">${sceneButtons(l.scenes[0],0)}</div>${folioScene(l,0)}${l.scenes[0].hidden?'<div class="note">이 장면은 출력에서 숨겨져 있어요.</div>':''}</div>${l.scenes.slice(1).map((s,i)=>`<details class="scene ${s.hidden?'hidden-scene':''}"><summary class="scene-bar"><span class="badge">${String(i+2).padStart(2,'0')}</span><span>${e(s.title)}</span><span class="spacer muted">${s.body.length}자 ${s.hidden?'· 숨김':''}</span></summary><div class="scene-body"><div class="row">${field('장면 이름','',s.title,'text',`data-scene-title="${e(s.id)}"`)}${sceneButtons(s,i+1)}</div>${folioScene(l,i+1)}<textarea data-scene-body="${e(s.id)}" aria-label="${e(s.title)} 원고">${e(s.body)}</textarea></div></details>`).join('')}${(l.preset.design?.editor&&l.preset.design.config.subtitle||l.preset.fields?.some(f=>f.role==='scene-subtitle'))?l.scenes.map((s,i)=>field((i+1)+'번 장면 부제','scenes.'+i+'.subtitle',s.subtitle||'')).join(''):''}${specialPanel(l)}${customPanel(l)}<details class="special"><summary>추가 링크 · 메모</summary>${field('추가 참고 링크','link',l.link,'url')}<label class="field"><span>추가 메모</span><textarea data-bind="note" rows="3">${e(l.note)}</textarea></label></details>${l.orphaned?.length?`<details class="special"><summary>보관 항목 <span class="badge pink">${l.orphaned.length}</span></summary><p class="field-hint">이전 프리셋의 전용 설정을 보존했어요. 같은 틀로 돌아가면 다시 연결돼요.</p>${l.orphaned.map(x=>`<div class="note" style="margin-top:8px">${e(x.name)} · 전용 설정 ${Object.keys(x.values||{}).length}개</div>`).join('')}</details>`:''}`;}
   function sceneButtons(s,i){return `<span class="row spacer">${button('↑','move-scene',`data-id="${e(s.id)}" data-value="-1" aria-label="장면 위로" ${i===0?'disabled':''}`,'text-button small')}${button('↓','move-scene',`data-id="${e(s.id)}" data-value="1" aria-label="장면 아래로" ${i===current().scenes.length-1?'disabled':''}`,'text-button small')}${button('복제','duplicate-scene',`data-id="${e(s.id)}"`,'text-button small')}${button(s.hidden?'보이기':'숨기기','hide-scene',`data-id="${e(s.id)}"`,'text-button small')}</span>`;}
   function specialPanel(l){const fields=l.preset.special||[];if(!fields.length)return '';if(l.preset.design?.editor)return `<label class="field"><span>설정을 바꿀 ${e(l.preset.design.editor.unit)}</span><select id="mediaScene">${l.scenes.map(s=>`<option value="${e(s.id)}" ${(mediaScene||l.primarySceneId||l.scenes[0].id)===s.id?'selected':''}>${e(s.title)}${s.hidden?' (숨김)':''}</option>`).join('')}</select></label>`+[...new Set(fields.map(f=>f.group||'설정'))].map(group=>`<details class="special" open><summary>${e(group)}</summary>${fields.filter(f=>(f.group||'설정')===group).map(f=>specialField(f,mediaData(l).values[f.key])).join('')}</details>`).join('');return `<details class="special" ${l.preset.design?'':'open'}><summary>${e(l.preset.name)} ${l.preset.design?'디자인 문구':'설정'} <span class="badge pink">프리셋 전용</span></summary>${fields.map(f=>specialField(f,l.values[f.key])).join('')}</details>`;}
   function specialField(f,value){const bind='values.'+f.key;if(f.type==='textarea')return `<label class="field"><span>${e(f.label)}</span><textarea data-bind="${bind}" rows="3">${e(value)}</textarea></label>`;if(f.type==='list'||f.type==='checklist'){return `<div class="field"><span>${e(f.label)}</span>${(value||[]).map((item,i)=>`<div class="row-list-item">${f.type==='checklist'?`<input type="checkbox" aria-label="목표 완료" data-list-check="${e(f.key)}" data-index="${i}" ${item.done?'checked':''}>`:''}<input type="text" aria-label="${e(f.label)} ${i+1}" data-list-text="${e(f.key)}" data-index="${i}" value="${e(f.type==='list'?item:item.text)}">${button('↑','list-move',`data-key="${e(f.key)}" data-index="${i}" ${i===0?'disabled':''} aria-label="항목 위로"`,'text-button')}${button('×','list-remove',`data-key="${e(f.key)}" data-index="${i}" aria-label="항목 삭제"`,'text-button')}</div>`).join('')}${button('+ 항목 추가','list-add',`data-key="${e(f.key)}"`,'text-button small')}</div>`;}
@@ -46,7 +217,7 @@
   }
   function imageChoices(l){return [...(l.preset.design?.images||[]),...window.PMEditors.collection(l,mediaData(l)).map((p,i)=>({id:'film:'+p.id,label:'필름 '+(i+1)+' · '+p.caption+(p.hidden?' (숨김)':'')}))];}
   function imagesPanel(l){const framed=['cheki','polaroid','photocard'].includes(l.preset.kind),img=activeImage(l),imageBind='activePhoto';return `<h3 style="margin-bottom:14px">이미지</h3>${l.preset.design?.editor?`<label class="field"><span>이미지를 넣을 ${e(l.preset.design.editor.unit)}</span><select id="mediaScene">${l.scenes.map(s=>`<option value="${e(s.id)}" ${(mediaScene||l.primarySceneId||l.scenes[0].id)===s.id?'selected':''}>${e(s.title)}${s.hidden?' (숨김)':''}</option>`).join('')}</select></label>`:''}${l.preset.design?`<label class="field"><span>바꿀 이미지</span><select id="imageSlot">${imageChoices(l).map(i=>`<option value="${i.id}" ${i.id===imageSlot?'selected':''}>${e(i.label)}</option>`).join('')}</select></label>`:''}${collectionPanel(l)}<div class="note" style="margin-bottom:18px">이미지가 없으면 해당 공간도 함께 숨겨져요.</div>${img.src?`<img class="image-preview" src="${e(P.url(img.src,true))}" alt="현재 대표 이미지"><div class="row" style="margin-bottom:15px">${button('이미지 교체','image-file','','soft')}${button('이미지 삭제','image-clear','','text-button')}</div>`:`<div class="image-drop" id="imageDrop" role="button" tabindex="0" data-action="image-file"><strong>이미지를 여기에 놓으세요</strong><small>파일 선택 · 끌어놓기 · Ctrl+V 붙여넣기</small></div>`}<div style="margin-top:20px">${field('이미지 주소',imageBind+'.src',img.src.startsWith('data:')?'':img.src,'url','placeholder="https://…"')}</div><label class="field"><span>비율</span><select data-bind="${imageBind}.ratio">${[['auto','원본'],[img.ratio,img.ratio==='auto'?'원본':img.ratio.replace(/\s*\/\s*/g,':')],['16/9','16:9'],['4/3','4:3'],['1/1','1:1'],['3/4','3:4'],['46/62','체키 사진 46:62']].map(([v,t])=>`<option value="${v}" ${v===img.ratio?'selected':''}>${t}</option>`).join('')}</select></label>${[['width','크기',10,100],['x','가로 위치',0,100],['y','세로 위치',0,100]].map(([k,t,min,max])=>`<label class="range-row"><span>${t}</span><input type="range" min="${min}" max="${max}" value="${img[k]}" data-bind="${imageBind}.${k}"><output data-range-value="${imageBind}.${k}">${img[k]}%</output></label>`).join('')}<p class="field-hint">위치는 비율에 맞춰 잘린 사진에서 보이는 부분을 조절해요.</p>${button(framed?'프레임 포함 한 장 PNG 저장':'사진 영역만 PNG 저장',framed?'card-png':'photo-only','','soft')}${l.preset.kind==='photocard'?button('뒷면 PNG 저장','card-back-png','','soft'):''}<p class="field-hint">${framed?'사진·프레임·안의 글씨·스티커를 함께 저장해요. 체키는 테이프와 기울기 없이 반듯하게 저장돼요. 바깥 제목·본문은 제외해요.':'현재 비율과 위치로 사진 영역만 저장해요.'}</p>`;}
-  function stylePanel(l){return `<h3 style="margin-bottom:15px">글과 여백</h3><div class="note" style="margin-bottom:20px">변경한 모양은 현재 로그에만 저장돼요.</div>${field('폰트 이름 직접 입력','style.font',l.style.font)}<p class="field-hint" style="margin-top:-10px;margin-bottom:18px">설치된 폰트 이름을 쓸 수 있어요. 다른 기기에는 대체 글꼴이 표시될 수 있어요.</p><div class="field-grid">${field('글자 크기 (px)','style.size',l.style.size,'number','min="9" max="64" step="1"')}${field('줄 간격','style.line',l.style.line,'number','min="1" max="3" step="0.1"')}${field('안쪽 여백 (px)','style.padding',l.style.padding,'number','min="0" max="100" step="2"')}</div><div class="section-heading"><h3>색상</h3></div><div class="field-grid">${field('본문','style.ink',l.style.ink,'color')}${field('배경','style.paper',l.style.paper,'color')}${field('강조','style.accent',l.style.accent,'color')}</div><div class="row" style="margin:10px 0 22px">${P.palette.map(c=>button('', 'accent',`data-value="${c}" style="background:${c};width:33px;height:33px;padding:0" aria-label="강조색 ${c}"`)).join('')}</div><details class="special"><summary>특정 장면만 조절</summary><label class="field"><span>장면</span><select id="styleScene">${l.scenes.map(s=>`<option value="${e(s.id)}">${e(s.title)}</option>`).join('')}</select></label><div class="field-grid"><label class="field"><span>글자 크기</span><input id="sceneSize" type="number" min="9" max="64" value="${l.style.size}"></label><label class="field"><span>본문 색</span><input id="sceneInk" type="color" value="${l.style.ink}"></label></div>${button('선택 장면에 적용','scene-style','','soft')}</details>${button('현재 모양을 새 프리셋으로 저장','save-styled-preset','','soft')}`;}
+  function stylePanel(l){return `<h3 style="margin-bottom:15px">글과 여백</h3><div class="note" style="margin-bottom:20px">변경한 모양은 현재 로그에만 저장돼요.</div>${folioLog(l)?folioStyle(l):field('폰트 이름 직접 입력','style.font',l.style.font)}<p class="field-hint" style="margin-top:-10px;margin-bottom:18px">설치된 폰트 이름을 쓸 수 있어요. 다른 기기에는 대체 글꼴이 표시될 수 있어요.</p><div class="field-grid">${field('글자 크기 (px)','style.size',l.style.size,'number','min="9" max="64" step="1"')}${field('줄 간격','style.line',l.style.line,'number','min="1" max="3" step="0.1"')}${field('안쪽 여백 (px)','style.padding',l.style.padding,'number','min="0" max="100" step="2"')}</div><div class="section-heading"><h3>색상</h3></div><div class="field-grid">${field('본문','style.ink',l.style.ink,'color')}${field('배경','style.paper',l.style.paper,'color')}${field('강조','style.accent',l.style.accent,'color')}</div><div class="row" style="margin:10px 0 22px">${P.palette.map(c=>button('', 'accent',`data-value="${c}" style="background:${c};width:33px;height:33px;padding:0" aria-label="강조색 ${c}"`)).join('')}</div><details class="special"><summary>특정 장면만 조절</summary><label class="field"><span>장면</span><select id="styleScene">${l.scenes.map(s=>`<option value="${e(s.id)}">${e(s.title)}</option>`).join('')}</select></label><div class="field-grid"><label class="field"><span>글자 크기</span><input id="sceneSize" type="number" min="9" max="64" value="${l.style.size}"></label><label class="field"><span>본문 색</span><input id="sceneInk" type="color" value="${l.style.ink}"></label></div>${button('선택 장면에 적용','scene-style','','soft')}</details>${button('현재 모양을 새 프리셋으로 저장','save-styled-preset','','soft')}`;}
   function previewPanel(cls=''){return `<section class="preview-panel ${cls}"><div class="preview-toolbar"><span>미리보기 <span style="opacity:.6">· 누르면 입력칸으로 이동</span></span><div class="segmented">${button('PC','device','data-value="pc"',device==='pc'?'active':'')}${button('모바일','device','data-value="mobile"',device==='mobile'?'active':'')}</div></div><div class="preview-scroll"><iframe id="previewFrame" title="로그 실시간 미리보기" class="preview-frame ${device==='mobile'?'mobile':''}" sandbox="allow-scripts"></iframe></div><div class="preview-note">디자인의 색을 그대로 볼 수 있도록 중립 배경을 사용해요.</div></section>`;}
   function findPanel(){return `<div class="find-box"><div class="row"><input id="findText" aria-label="찾을 내용" placeholder="찾을 내용"><input id="replaceText" aria-label="바꿀 내용" placeholder="바꿀 내용"></div><div class="row"><label style="font-size:11px"><input id="includeHidden" type="checkbox"> 숨긴 장면 포함</label>${button('모두 바꾸기','replace-all','','small spacer')}${button('닫기','find','','text-button small')}</div></div>`;}
   function makerView(){if(!maker?.html)return `<div class="import-start"><div class="import-hero"><div class="eyebrow">MAKE YOUR OWN PRESET</div><h1>좋아하는 디자인을, 나만의 틀로.</h1><p>HTML을 가져와 바꿔 쓸 부분을 골라 주세요.</p></div><div class="panel-card"><div class="row between" style="margin-bottom:14px"><h3>원본 HTML</h3>${button('HTML 파일 열기','html-file','','small')}</div><textarea id="htmlSource" class="code-input" aria-label="가져올 HTML" placeholder="&lt;div style=…&gt;\n  HTML 코드를 여기에 붙여넣으세요.\n&lt;/div&gt;">${e(maker?.original||'')}</textarea><div class="import-bottom"><span class="muted" style="font-size:12px">자동으로 찾지 못한 부분도 원본에 남겨둡니다.</span><span class="spacer"></span>${button('예시 HTML로 시작','sample-html','','soft')}${button('분석하고 부분 지정 →','analyze','','primary')}</div></div></div>`;
@@ -114,7 +285,7 @@
   dialog.addEventListener('cancel',()=>finishPresetDrag(false,false));
   dialog.addEventListener('close',()=>finishPresetDrag(false,false));
   function showPresetMenu(id){const p=state.presets.find(x=>x.id===id);modal(p.name,`<label class="field"><span>프리셋 이름</span><input id="renamePreset" value="${e(p.name)}" maxlength="80"></label><div class="row wrap">${button('이름 저장','rename-preset',`data-id="${e(id)}"`,'primary')}${button('파일로 내보내기','export-preset',`data-id="${e(id)}"`)}${p.kind==='custom'?button('입력칸 편집','edit-preset',`data-id="${e(id)}"`):''}</div><p class="field-hint" style="margin-top:17px">이 프리셋으로 이미 만든 로그는 바뀌지 않아요.</p>`);}
-  async function exportHTML(){const l=current();const body=P.render(l),doc=new DOMParser().parseFromString(body,'text/html');doc.querySelectorAll('*').forEach(n=>[...n.attributes].filter(a=>a.name.startsWith('data-pm-')||['data-scene','data-line','data-field'].includes(a.name)).forEach(a=>n.removeAttribute(a.name)));const html=doc.head.innerHTML+doc.body.innerHTML;modal('게시용 HTML',`<p class="muted" style="margin-bottom:13px">아래 코드를 게시판의 HTML 편집 화면에 붙여넣으세요.</p>${/data:image/.test(html)?'<div class="note sand" style="margin-bottom:12px">파일 이미지를 포함하고 있어요. 게시판이 파일 이미지 주소를 요구하면 먼저 이미지 탭에서 게시용 주소로 교체해 주세요.</div>':''}<textarea id="exportCode" class="output-code" aria-label="게시용 HTML" readonly>${e(html)}</textarea><div class="dialog-actions">${button('HTML 복사 → 아카 편집기','open-editor')}${button('HTML 복사 → 이미지 변환','open-image-tool')}${button('HTML 파일 저장','download-html')}${button('HTML 복사','copy-html','','primary')}</div>`);}
+  async function exportHTML(){const l=current();const body=folioLog(l)?folioAPI.render(l,true):P.render(l),doc=new DOMParser().parseFromString(body,'text/html');doc.querySelectorAll('*').forEach(n=>[...n.attributes].filter(a=>a.name.startsWith('data-pm-')||['data-scene','data-line','data-field'].includes(a.name)).forEach(a=>n.removeAttribute(a.name)));const html=doc.head.innerHTML+doc.body.innerHTML;modal('게시용 HTML',`<p class="muted" style="margin-bottom:13px">아래 코드를 게시판의 HTML 편집 화면에 붙여넣으세요.</p>${photoNotice(l,doc,html)}<textarea id="exportCode" class="output-code" aria-label="게시용 HTML" readonly>${e(html)}</textarea><div class="dialog-actions">${button('HTML 복사 → 아카 편집기','open-editor')}${button('HTML 복사 → 이미지 변환','open-image-tool')}${button('HTML 파일 저장','download-html')}${button('HTML 복사','copy-html','','primary')}</div>`);}
   function validatePreset(p){if(!p||typeof p.name!=='string'||p.name.length>100||!['custom','letter',...P.seeds().map(x=>x.kind)].includes(p.kind))throw new Error('올바른 프리셋 파일이 아니에요.');if(p.kind==='custom'){if(typeof p.html!=='string'||!Array.isArray(p.fields)||p.fields.length>500)throw new Error('입력칸 정보를 읽을 수 없어요.');p.html=P.sanitize(p.html).html;p.fields=p.fields.filter(f=>/^n\d+$/.test(f.id)&&P.fieldRoles.includes(f.role));p.special=[];}else{const base=P.seeds().find(x=>x.kind===p.kind);if(base&&!p.design)p.special=base.special;if(p.design){if(!p.design.html||!Array.isArray(p.design.fields)||!Array.isArray(p.design.images)||!p.design.templates)throw new Error('디자인 정보를 읽을 수 없어요.');p.design.html=P.sanitize(p.design.html).html;for(const key of Object.keys(p.design.templates))p.design.templates[key]=P.sanitize(p.design.templates[key]).html;p.special=p.design.fields;}}return p;}
   async function importFile(file){const data=JSON.parse(await file.text());if(data.format!=='log-studio-preset-maker'||data.version!==1)throw new Error('이 도구에서 저장한 프리셋·프로젝트·백업 파일을 선택해 주세요.');let presets=[],logs=[];if(data.type==='preset')presets=[data.data];else if(data.type==='presets')presets=data.data;else if(data.type==='project')logs=[data.data];else if(data.type==='backup'){presets=data.data.presets;logs=data.data.logs;}else throw new Error('지원하지 않는 파일 형식이에요.');if(!Array.isArray(presets)||!Array.isArray(logs))throw new Error('파일의 자료 구성을 확인해 주세요.');const safePresets=presets.map(raw=>{const p=validatePreset(P.clone(raw));p.id=P.uid();return p;});const safeLogs=logs.map(raw=>{const l=P.clone(raw);validatePreset(l.preset);if(!Array.isArray(l.scenes)||!l.scenes.length||!l.scenes.every(s=>typeof s.body==='string')||typeof l.title!=='string'||!l.style||!l.image)throw new Error('로그 자료가 불완전해요.');l.id=P.uid();l.scenes.forEach(s=>{const oldId=s.id;s.id=P.uid();if(l.primarySceneId===oldId)l.primarySceneId=s.id;});if(l.preset.design?.editor&&!l.scenes.some(s=>s.id===l.primarySceneId))l.primarySceneId=l.scenes[0].id;l.values=l.values||{};l.custom=l.custom||{};l.updatedAt=Date.now();return l;});state.presets.push(...safePresets);state.logs.unshift(...safeLogs);dirty();render();toast(`${safePresets.length}개 프리셋 · ${safeLogs.length}개 로그를 사본으로 가져왔어요.`);}
   function analyzeSource(source){if(!source.trim()||!/<[a-z][\s\S]*>/i.test(source))return toast('HTML 코드를 넣어 주세요.');maker=P.analyze(source);selectedNode=null;dirty();setRoute('maker');}
@@ -161,6 +332,31 @@
     case 'film-add':{const photos=window.PMEditors.collection(l,mediaData(l)),photo={id:P.uid(),caption:'새 사진',hidden:false,image:{src:'',ratio:'3/2',width:100,x:50,y:50}};photos.push(photo);imageSlot='film:'+photo.id;dirty();render();break;}
     case 'film-select':imageSlot='film:'+id;render();break;
     case 'film-copy':case 'film-up':case 'film-down':case 'film-hide':{const photos=window.PMEditors.collection(l,mediaData(l)),i=photos.findIndex(p=>p.id===id);if(i<0)break;const action=b.dataset.action;if(action==='film-copy'){const copy=P.clone(photos[i]);copy.id=P.uid();photos.splice(i+1,0,copy);imageSlot='film:'+copy.id;}else if(action==='film-hide')photos[i].hidden=!photos[i].hidden;else{const to=i+(action==='film-up'?-1:1);if(to>=0&&to<photos.length)[photos[i],photos[to]]=[photos[to],photos[i]];}dirty();render();break;}
+    case 'folio-add':l.folioPeople.push({});updatePeople(l,l.folioPeople.length-1);break;
+    case 'folio-remove':{
+      const index=Number(b.dataset.index);
+      if(index>=2){
+        l.folioPeople.splice(index,1);
+        for(const s of l.scenes){
+          if(!/^cast-\d+$/.test(s.folioRole||''))continue;
+          const n=Number(s.folioRole.slice(5))+2;
+          if(n===index)s.folioRole='other';
+          if(n>index)s.folioRole='cast-'+(n-3);
+        }
+        updatePeople(l);
+      }
+      break;
+    }
+    case 'folio-png':await savePortrait(l,Number(b.dataset.index),b);break;
+    case 'folio-clear':{
+      const person=l.folioPeople[Number(b.dataset.index)];
+      person.src='';person.pngUrl='';person.pngFor='';updatePeople(l);break;
+    }
+    case 'folio-upload':{
+      const person=l.folioPeople[Number(b.dataset.index)];
+      pickFile('image/png,image/jpeg,image/webp,image/gif',file=>uploadPortrait(l,person,file));
+      break;
+    }
     case 'image-file':pickFile('image/png,image/jpeg,image/webp,image/gif',loadImage);break;
     case 'image-clear':activeImage(l).src='';dirty();render();break;
     case 'accent':l.style.accent=val;l.styleOverrides={...l.styleOverrides,accent:true};dirty();render();break;
@@ -190,7 +386,27 @@
     else if(t.dataset.listText){const f=l.preset.special.find(f=>f.key===t.dataset.listText),i=Number(t.dataset.index);if(f.type==='checklist')mediaData(l).values[f.key][i].text=t.value;else mediaData(l).values[f.key][i]=t.value;}
     else if(t.dataset.listCheck){mediaData(l).values[t.dataset.listCheck][Number(t.dataset.index)].done=t.checked;}
     else if(t.dataset.bind){const path=t.dataset.bind.split('.');const activePhoto=path[0]==='activePhoto';if(activePhoto)path.shift();if(path.some(k=>['__proto__','constructor','prototype'].includes(k)))return;let target=activePhoto?activeImage(l):/^(image|designImages|values)\./.test(t.dataset.bind)?mediaData(l):l;for(const k of path.slice(0,-1))target=target[k];let value=t.type==='checkbox'?t.checked:['number','range'].includes(t.type)?Number(t.value):t.value;if(t.type==='number'&&t.value==='')return;if(t.type==='number'){if(t.min!=='')value=Math.max(Number(t.min),value);if(t.max!=='')value=Math.min(Number(t.max),value);}target[path.at(-1)]=value;if(t.dataset.bind==='title'){$('editorHeading').textContent=value||'제목 없는 로그';if(l.preset.design?.editor)(l.scenes.find(s=>s.id===l.primarySceneId)||l.scenes[0]).title=value;}if(t.dataset.bind==='subtitle'&&l.preset.design?.editor)(l.scenes.find(s=>s.id===l.primarySceneId)||l.scenes[0]).subtitle=value;if(/^scenes\.\d+\.subtitle$/.test(t.dataset.bind)&&l.scenes[Number(path[1])]?.id===l.primarySceneId)l.subtitle=value;document.querySelectorAll('[data-range-value]').forEach(o=>{if(o.dataset.rangeValue===t.dataset.bind)o.textContent=value+'%';});}
-    else return;if(t.dataset.bind?.startsWith('style.')){l.styleOverrides=l.styleOverrides||{};l.styleOverrides[t.dataset.bind.split('.')[1]]=true;}dirty();updatePreview();
+    else return;
+    const portrait=t.dataset.bind?.match(/^folioPeople\.(\d+)\.src$/);
+    if(portrait){
+      resetOriginal(l.folioPeople[Number(portrait[1])]);
+      const img=document.querySelector('[data-portrait="'+portrait[1]+'"]');
+      const src=P.url(t.value,true);
+      img.hidden=!src;
+      if(src)img.src=src;else img.removeAttribute('src');
+    }
+    if(folioLog(l)){
+      const binding=t.dataset.bind||'';
+      const png=binding.match(/^folioPeople\.(\d+)\.pngUrl$/);
+      if(png){
+        const i=Number(png[1]);
+        l.folioPeople[i].pngFor=folioAPI.portraitSpec(l,i).key;
+      }
+      if(binding==='title'||binding.startsWith('folioPeople.'))showPortraitStatus(l);
+    }
+    if(t.dataset.bind==='values.mode'&&folioLog(l)){dirty();render();return;}
+    if(t.dataset.bind==='values.youtube'&&folioLog(l)&&$('folioHint'))$('folioHint').textContent=folioHint(t.value);
+    if(t.dataset.bind?.startsWith('style.')){l.styleOverrides=l.styleOverrides||{};l.styleOverrides[t.dataset.bind.split('.')[1]]=true;}dirty();updatePreview();
   });
   window.addEventListener('message',event=>{const frame=$('previewFrame');if(!frame||event.source!==frame.contentWindow||!event.data)return;const d=event.data;if(d.type==='pm-height'&&Number.isFinite(d.height)){frame.style.height=Math.min(60000,Math.max(650,d.height))+'px';return;}if(d.type!=='pm-pick')return;if(route==='maker'&&/^n\d+$/.test(d.node)){selectNode({id:d.node,text:String(d.text||''),tag:d.tag});return;}if(route==='editor'){if(current().preset.design?.editor&&d.scene)mediaScene=d.scene;if(d.focus==='image'){imageSlot=current().preset.design&&d.field?d.field:'main';editorTab='images';mobilePreview=false;render();return;}editorTab='content';mobilePreview=false;render();let target;if(d.focus==='body'){const scene=current().scenes.find(s=>s.id===d.scene)||current().scenes[0];target=document.querySelector(`[data-scene-body="${scene.id}"]`);if(target){target.closest('details')?.setAttribute('open','');const line=Number(d.line)||0,start=scene.body.split('\n').slice(0,line).join('\n').length+(line?1:0);target.focus();target.setSelectionRange(start,start+(scene.body.split('\n')[line]?.length||0));}}else if(d.focus==='scene-title'){target=document.querySelector(`[data-scene-title="${d.scene||current().scenes[0].id}"]`);target?.closest('details')?.setAttribute('open','');}else target=document.querySelector(`[data-bind="${['title','subtitle','note'].includes(d.focus)?d.focus:d.focus==='value'?'values.'+d.field:'custom.'+d.field}"]`);target?.closest('details')?.setAttribute('open','');target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});}});
   document.addEventListener('paste',event=>{if(route!=='editor'||editorTab!=='images')return;const image=[...(event.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(image){event.preventDefault();loadImage(image);}});

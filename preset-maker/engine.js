@@ -25,9 +25,13 @@ window.PM = (() => {
     ,['polaroid','우리의 앨범','폴라로이드 · 사진과 글','기록',"'Nanum Pen Script',cursive",'#faf5ed','#484034','#CCAA88',[field('caption','사진 아래 대사','text','같이 있어서 좋았어.'),field('signature','날짜 · 서명','text','2026.09.27'),field('frame','프레임 색','color','#ffffff'),field('tilt','기울기','select','-2',['-4','-2','0','2','4']),field('tape','테이프','checkbox',true)]]
     ,['cheki','체키 한 장','체키 · 기념 사진','기록',"'Gowun Batang',serif",'#f7f1f3','#3d3238','#BB6688',[field('caption','사진 아래 대사','text','오늘은 내가 먼저 찍자고 했다?'),field('signature','사인','text','유진 × 나'),field('date','날짜','text','26.09.27'),field('frame','프레임 색','color','#ffffff'),field('tilt','기울기','select','-2',['-4','-2','0','2','4']),field('tape','테이프','checkbox',true),field('sticker','하트 스티커','checkbox',true)]]
   ];
-  function seeds(){return specs.map((s,i)=>({id:'builtin-'+s[0],kind:s[0],name:s[1],description:s[2],category:s[3],font:s[4],paper:s[5],ink:s[6],accent:s[7],special:s[8],favorite:i===0||i===1||i===10,version:2,reference:window.REFERENCE_DESIGNS?.[i]?.html||'',createdAt:Date.now()})).map((p,i)=>window.PMDesign?window.PMDesign.enrich(p,i):p).concat(window.PMOriginal?[window.PMOriginal.preset()]:[]);}
+  function seeds(){return specs.map((s,i)=>({id:'builtin-'+s[0],kind:s[0],name:s[1],description:s[2],category:s[3],font:s[4],paper:s[5],ink:s[6],accent:s[7],special:s[8],favorite:i===0||i===1||i===10,version:2,reference:window.REFERENCE_DESIGNS?.[i]?.html||'',createdAt:Date.now()})).map((p,i)=>window.PMDesign?window.PMDesign.enrich(p,i):p).concat(window.PMOriginal?[window.PMOriginal.preset()]:[],window.PMFolio.seeds());}
   function createLog(preset){
     const initial={id:uid(),title:'은빛 서리의 밤',subtitle:'제3화 · 북쪽 탑의 문지기',preset:clone(preset),scenes:[{id:uid(),title:'탑의 입구',body:sample,hidden:false}],values:Object.fromEntries((preset.special||[]).map(f=>[f.key,clone(f.default)])),custom:Object.fromEntries((preset.fields||[]).map(f=>[f.id,f.default||''])),style:{font:preset.font||"'Gowun Batang',serif",size:15,line:1.9,gap:16,padding:36,paper:preset.paper||'#ffffff',ink:preset.ink||'#38333c',accent:preset.accent||'#8888CC'},image:{src:'',width:100,ratio:'16/9',x:50,y:50},note:'',link:'',createdAt:Date.now(),updatedAt:Date.now(),history:[]};
+    if(window.PMFolio.isFolio(preset.kind)){
+      initial.image.ratio='auto';
+      initial.values={mode:'image',youtube:'',caption:''};
+    }
     if(preset.savedStyle)initial.style={...initial.style,...clone(preset.savedStyle)};
     if(preset.savedStyleOverrides)initial.styleOverrides=clone(preset.savedStyleOverrides);
     if(preset.kind==='custom'){
@@ -42,7 +46,7 @@ window.PM = (() => {
   const inline=(...args)=>window.PMSyntax.inline(...args);
   const parseBody=(...args)=>window.PMSyntax.parseBody(...args);
   function imageHTML(image,caption=''){const src=url(image?.src,true);if(!src)return '';return `<figure data-pm-focus="image" style="margin:20px auto;width:${Math.min(100,Math.max(10,Number(image.width)||100))}%"><img alt="${esc(caption)}" src="${esc(src)}" style="display:block;width:100%;${image.ratio!=='auto'?`aspect-ratio:${esc(image.ratio||'16/9')};object-fit:cover;`:''}object-position:${Number(image.x)||0}% ${Number(image.y)||0}%;border-radius:2px">${caption?`<figcaption style="font-size:11px;opacity:.6;margin-top:8px">${esc(caption)}</figcaption>`:''}</figure>`;}
-  function render(log){if(log.preset.design&&window.PMDesign)return window.PMDesign.render(log);if(log.preset.kind==='custom')return renderCustom(log);if(['photocard','polaroid','cheki'].includes(log.preset.kind))return renderPhoto(log);const p=log.preset,s=log.style,v=log.values||{},k=p.kind;const accent=s.accent;let before='',after='';
+  function render(log){if(window.PMFolio.isFolio(log.preset.kind))return window.PMFolio.render(log);if(log.preset.design&&window.PMDesign)return window.PMDesign.render(log);if(log.preset.kind==='custom')return renderCustom(log);if(['photocard','polaroid','cheki'].includes(log.preset.kind))return renderPhoto(log);const p=log.preset,s=log.style,v=log.values||{},k=p.kind;const accent=s.accent;let before='',after='';
     const tiny=(t,extra='')=>`<div style="font:11px/1.5 'JetBrains Mono',monospace;letter-spacing:1.5px;${extra}">${esc(t)}</div>`;
     const list=(items,check=false)=>Array.isArray(items)?items.map(x=>`<div style="padding:7px 0;border-bottom:1px solid ${esc(accent)}33">${check?(x.done?'☑ ':'☐ ')+esc(x.text):esc(x)}</div>`).join(''):'';
     if(k==='book'){before=tiny(v.header,'text-align:center;border-bottom:1px solid #ccc;padding-bottom:14px;margin-bottom:30px')+tiny(v.chapter,`color:${accent}`);after=tiny('— '+v.page+' —','text-align:center;margin-top:35px');}
