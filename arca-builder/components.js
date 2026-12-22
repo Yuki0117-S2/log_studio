@@ -7,7 +7,7 @@
     berry:{accent:'#BB6688',soft:'#f7ebf1',ink:'#432b3b',muted:'#816576',border:'#e6ccd9',surface:'#fffafd',second:'#8888CC'}
   };
   const specs=[
-    ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악 · VIDEO'],
+    ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악'],['design','video','▷','동영상'],
     ['structure','hero','Aa','대문'],['structure','photoBackground','▧','사진 배경'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
     ['structure','responsiveCards','▥','반응형 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
     ['site','copyNote','¶','복사용 노트'],['site','optionNote','☑','옵션 조립 노트'],['site','widthNote','↔','창 너비별 노트'],

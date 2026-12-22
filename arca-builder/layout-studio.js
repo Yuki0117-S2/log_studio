@@ -35,7 +35,7 @@
     return `<div data-arca-board="true" style="${areaStyle.replace('300px','100px')}">${items}${block(`<div style="background:${lineColor};font-size:0;line-height:0;">&nbsp;</div>`,{x:25,y:80,w:50,h:2})}</div>`;
   }
   function music(url,title,loop,compact){
-    return `<div style="padding:20px;text-align:center;background:#ffffff;font-family:Pretendard,sans-serif;"><video controls playsinline preload="none"${loop?' loop':''} src="${e(url)}" style="display:block;width:100%;max-width:480px;height:${compact?'54px':'240px'};margin:0 auto;">이 브라우저에서 영상을 재생할 수 없습니다.</video><p style="margin:16px 0 0;font-size:16px;color:#000000;">${e(title)}</p></div>`;
+    return `<div style="padding:20px;text-align:center;background:linear-gradient(#ffffff,#ffffff);font-family:Pretendard,sans-serif;"><video controls playsinline preload="none"${loop?' loop':''} src="${e(url)}" style="display:block;width:100%;max-width:480px;height:${compact?'54px':'240px'};margin:0 auto;">이 브라우저에서 영상을 재생할 수 없습니다.</video><p style="margin:16px 0 0;font-size:16px;color:#000000;background-color:rgba(0,0,0,0.004);">${e(title)}</p></div>`;
   }
   function create(api){
     let cancelDrag=()=>{};
@@ -137,8 +137,19 @@
       const {model,selected,source,position}=ctx(),target=isItem(selected?.el)&&!(selected.el.hasAttribute('data-arca-group')&&position==='inside')?parentArea(selected.el):area(selected?.el);if(!target)return false;
       const r=model.byId.get(target.getAttribute(model.attr)),count=target.children.length;
       const incoming=new DOMParser().parseFromString(html,'text/html').body.firstElementChild;
-      const height=parseFloat(incoming?.style.height)|| (incoming?.querySelector('video')?140:70);
-      const htmlBlock=block(html,{x:5+(count%5)*5,y:20+(count%5)*20,w:incoming?.querySelector('video')?80:30,h:height});
+      const clip=incoming?.querySelector('[data-arca-clip]'),media=incoming?.querySelector('video,iframe');
+      let height=parseFloat(incoming?.style.height)||(media?140:70);
+      let x=5+(count%5)*5,y=20+(count%5)*20,w=media?80:30;
+      if(clip){
+        const ratio=clip.querySelector('.ratio')?.className.match(/ratio-(\d+)x(\d+)/);
+        const factor=ratio?Number(ratio[1])/Number(ratio[2]):16/9;
+        const available=Math.max(1,(parseFloat(target.style.height)||300)-32);
+        const max=Math.min(parseFloat(clip.style.maxWidth)||640,available*factor);
+        // Leave a small handle around the player for drag selection. The board itself stays unchanged.
+        w=Math.min(94,Math.max(1,Math.floor((max+12)/9)));
+        x=(100-w)/2;y=10;height=Math.ceil(max/factor)+12;
+      }
+      const htmlBlock=block(html,{x,y,w,h:height});
       api.apply(C.patch(source,r.closeStart,r.closeStart,htmlBlock),'디자인 구역에 추가',r.closeStart+anchor('').indexOf('</div>'));return true;
     }
     function bind(doc){

@@ -369,8 +369,8 @@
     else if(!C.VOID.has(tag))html+='<p class="muted">안쪽 글자를 바꾸려면 해당 문장을 선택하세요.<br>이 요소 전체는 아래 ‘내부 HTML’에서 편집해요.</p>';
     if(tag==='img')html+=`<div class="inspector-image"><img id="selectedImageThumb" alt="선택 이미지 미리보기"><span id="selectedImageState" class="muted">주소를 확인하는 중…</span><button id="enlargeSelectedImage" class="wide">이미지 크게 보기</button></div>`+(A.idOf(el.getAttribute('src'))?field('게시용 주소','data-arca-publish',el.getAttribute('data-arca-publish'),'text','원본으로 미리봐요. 이 주소는 게시용 HTML에 들어가요.'):field('이미지 주소','src',el.getAttribute('src'),'text','https:// 또는 //로 시작하는 이미지 주소를 넣어주세요.'))+field('이미지 설명','alt',el.getAttribute('alt'));
     if(tag==='a')html+=field('링크 주소','href',el.getAttribute('href'),'text')+`<label class="check-row"><input type="checkbox" data-check="target" ${el.target==='_blank'?'checked':''}>새 탭에서 열기</label>`;
-    if(tag==='video'||tag==='iframe')html=field('미디어 주소','src',el.getAttribute('src'),'url')+html;
-    if(tag==='video')html+=`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">미리보기의 재생바를 눌러 재생해요. 주소가 만료되거나 접근이 제한되면 새 주소로 바꿔 주세요.</p>`;
+    if((tag==='video'||tag==='iframe')&&!media.clipFor(el))html=field('미디어 주소','src',el.getAttribute('src'),'url')+html;
+    if(tag==='video'&&!media.clipFor(el))html+=`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">미리보기의 재생바를 눌러 재생해요. 주소가 만료되거나 접근이 제한되면 새 주소로 바꿔 주세요.</p>`;
     if(tag==='details')html+=`<label class="check-row"><input type="checkbox" data-check="open" ${el.hasAttribute('open')?'checked':''}>원본에서 펼쳐 놓기</label><p class="field-help">게시 후에는 닫힌 상태로 시작할 수 있어요.</p>`;
     html+=`<details open class="inspector-section"><summary>글자 · 색상</summary><div class="field-row">${styleField('글자 크기','font-size',st.fontSize,'15px')}${styleField('줄 간격','line-height',st.lineHeight,'1.8')}</div><div class="field-row"><label class="field">정렬<select data-style="text-align"><option value="">상속</option>${['left','center','right','justify'].map((x,i)=>`<option value="${x}" ${st.textAlign===x?'selected':''}>${['왼쪽','가운데','오른쪽','양쪽'][i]}</option>`).join('')}</select></label>${styleField('글자 두께','font-weight',st.fontWeight,'400 / 700')}</div>${colorField('글자색','color',st.color)}${colorField('배경색','background-color',st.backgroundColor)}${styleField('배경 · 그라데이션','background',st.background,'linear-gradient(…)')}<div class="swatches" aria-label="추천 배경색">${['#8888CC','#DDAACC','#CCAA88','#BB6688'].map(c=>`<button style="background:${c}" data-swatch="${c}" title="배경색 ${c}" aria-label="배경색 ${c}"></button>`).join('')}</div></details>`;
     html+=`<details open class="inspector-section"><summary>크기 · 여백</summary><div class="field-row">${styleField('너비','width',st.width,'100%')}${styleField('최대 너비','max-width',st.maxWidth,'900px')}${styleField('높이','height',st.height,'auto')}${styleField('둥근 모서리','border-radius',st.borderRadius,'8px')}</div>${styleField('안쪽 여백','padding',st.padding,'20px / 20px 24px')}${styleField('바깥 여백','margin',st.margin,'20px 24px')}${styleField('테두리','border',st.border,'1px solid #000000')}${styleField('그림자','box-shadow',st.boxShadow,'0 4px 16px rgba(0,0,0,0.1)')}</details>`;
@@ -386,7 +386,7 @@
         <div class="field-row"><button type="button" data-merge="right" ${options.right?'':'disabled'}>오른쪽과 합치기</button><button type="button" data-merge="down" ${options.down?'':'disabled'}>아래와 합치기</button></div>
         <p class="field-help">같은 표 구역에서 맞닿은 변의 길이가 같은 칸끼리 합쳐요. 두 내용은 줄로 나누고 선택한 칸의 서식을 써요.</p></details>`+html;
     }
-    $('inspectorFields').innerHTML=sitePanel(el)+E.foldPanel(selected,model)+window.ArcaVisual.imagePanel(selected)+window.ArcaVisual.surfacePanel(selected,live)+window.ArcaEffects.panel(selected)+html;$('innerHtml').value=source.slice(selected.openEnd,selected.closeStart);$('innerHtml').disabled=C.VOID.has(tag);$('applyInner').disabled=C.VOID.has(tag);
+    $('inspectorFields').innerHTML=media.inspect(el)+sitePanel(el)+E.foldPanel(selected,model)+window.ArcaVisual.imagePanel(selected)+window.ArcaVisual.surfacePanel(selected,live)+window.ArcaEffects.panel(selected)+html;$('innerHtml').value=source.slice(selected.openEnd,selected.closeStart);$('innerHtml').disabled=C.VOID.has(tag);$('applyInner').disabled=C.VOID.has(tag);
     if(tag==='img'&&st.borderRadius==='50%'){
       const note=document.createElement('p');note.className='field-help';
       note.textContent=el.hasAttribute('data-arca-image-frame')?'원형 자르기는 편집 미리보기용이에요. 게시용 HTML에는 원본 비율의 사진이 들어가요.':'기존 원형 이미지의 자르기는 아카라이브에 붙여넣으면 달라질 수 있어요.';
@@ -679,6 +679,7 @@
   function readFile(accept,callback,maxMB=8){const input=$('fileInput');input.accept=accept;input.value='';input.onchange=async()=>{const file=input.files[0];if(!file)return;if(file.size>maxMB*1024*1024){toast(maxMB+'MB 이하 파일을 열어주세요.');return;}try{await callback(await file.text(),file.name);}catch(err){toast('파일을 읽지 못했어요: '+err.message);}};input.click();}
   function addComponent(type){
     flush();if(type==='music'){musicDialog();return;}
+    if(type==='video'){videoDialog();return;}
     if(type==='photoBackground'){photoDialog();return;}
     if(type==='circleImage')toast('원형 자르기는 편집 미리보기용이에요. 게시용 사진은 원본 비율로 표시돼요.');
     const html=B.make(type,$('palette').value);
@@ -707,14 +708,32 @@
       closeModal();addHtml(html);
     };
   }
+  const media=window.ArcaMedia;
+  function videoDialog(root=null){
+    const original=model;
+    media.open({showModal,closeModal,apply:(clip,content)=>{
+      if(original!==model)throw new Error('문서가 변경됐어요. 동영상 설정을 다시 열어 주세요.');
+      if(clip){
+        const rec=model.byId.get(clip.getAttribute(model.attr));
+        if(!rec||rec.el!==clip)throw new Error('동영상을 다시 선택해 주세요.');
+        backup('동영상 설정 전');
+        commit(C.patch(source,rec.start,rec.end,content),'동영상 변경','command',rec.start);
+        setRight('properties');return true;
+      }
+      const html='<div style="padding:6px;text-align:center;font-size:0;line-height:0;box-sizing:border-box;">'+content+'</div>';
+      const prev=source;
+      if(!L.insert(html))addHtml(html);
+      setRight('properties');
+      return source!==prev;
+    }},root);
+  }
   function musicDialog(){
-    showModal('음악 · VIDEO 추가','<p>아카라이브에 올린 MP4 주소를 넣으면 재생바가 생겨요. 유튜브 페이지 주소나 컴퓨터의 파일 경로는 사용할 수 없어요.</p><label class="field">MP4 주소<input id="musicUrl" type="url" placeholder="https://…/음악.mp4"></label><label class="field">곡 제목<input id="musicTitle" value="나의 사운드트랙" maxlength="160"></label><label class="check-row"><input id="musicLoop" type="checkbox" checked>반복 재생</label><label class="check-row"><input id="musicCompact" type="checkbox" checked>작은 재생바로 표시</label><div class="modal-actions"><button type="button" id="insertMusic" class="primary">음악 넣기</button></div>');
+    showModal('음악 추가','<p>음악이 담긴 HTTPS MP4 주소를 넣어 주세요. 영상 화면이 필요하면 동영상 버튼을 사용하세요.</p><label class="field">MP4 주소<input id="musicUrl" type="url" placeholder="https://…/음악.mp4"></label><label class="field">곡 제목<input id="musicTitle" value="나의 사운드트랙" maxlength="160"></label><label class="check-row"><input id="musicLoop" type="checkbox" checked>반복 재생</label><p id="musicError" role="alert"></p><div class="modal-actions"><button type="button" id="insertMusic" class="primary">음악 넣기</button></div>');
     $('insertMusic').onclick=()=>{
-      const url=C.normalizeUrl($('musicUrl').value);
-      if(!url||!C.safeUrl(url,'media')){toast('공개된 HTTP(S) MP4 주소를 입력해 주세요.');return;}
-      const parsed=new URL(url);
-      if(/(^|\.)(youtube\.com|youtu\.be)$/.test(parsed.hostname)){toast('유튜브 링크 대신 업로드된 MP4 파일 주소를 넣어주세요.');return;}
-      const html=window.ArcaLayout.music(url,$('musicTitle').value,$('musicLoop').checked,$('musicCompact').checked);
+      const url=media.https($('musicUrl').value);
+      if(!url){$('musicError').textContent='신뢰하는 HTTPS MP4 주소를 입력해 주세요.';return;}
+      if(media.youtubeHost(new URL(url).hostname)){$('musicError').textContent='유튜브 링크는 동영상 버튼에서 넣어 주세요.';return;}
+      const html=window.ArcaLayout.music(url,$('musicTitle').value,$('musicLoop').checked,true);
       closeModal();if(!L.insert(html))addHtml(html);setRight('properties');
     };
   }
@@ -742,6 +761,16 @@
     $('importAppend').onclick=()=>{const val=$('importValue').value;if(!val.trim())return;closeModal();addHtml(val);};
   }
   function exportDialog(){flush();
+    const unresolved=model.records.filter(r=>r.el&&['video','iframe'].includes(r.tag)&&!media.https(r.el.getAttribute('src')));
+    if(unresolved.length){
+      const rec=unresolved[0],root=media.clipFor(rec.el);
+      showModal('영상 주소 연결',`<p>영상 ${unresolved.length}개에 게시용 HTTPS 주소가 필요합니다. 기기 파일 자체는 게시되지 않습니다.</p><div class="modal-actions"><button class="primary" id="connectClip">${root?'첫 영상에 주소 연결':'주소를 입력할 요소 선택'}</button></div>`);
+      $('connectClip').onclick=()=>{
+        select(rec,{scrollPreview:true});setRight('properties');
+        if(root)videoDialog(root);else closeModal();
+      };
+      return;
+    }
     const missing=model.records.filter(r=>r.tag==='img'&&A.idOf(r.el?.getAttribute('src'))&&(!C.normalizeUrl(r.el.getAttribute('data-arca-publish'))||!C.safeUrl(r.el.getAttribute('data-arca-publish'),'media')));
     if(missing.length){showModal('게시용 주소 연결이 필요해요',`<p><strong>${missing.length}개 이미지</strong>에 게시용 주소가 없거나 올바르지 않아요. 배치는 보존돼 있어요.</p><div class="modal-actions"><button id="connectBeforeExport" class="primary">원본 이미지 · 주소 연결</button></div>`);$('connectBeforeExport').onclick=localImagesDialog;return;}
     const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨|사라|바뀔 수|바꿔 출력/.test(x.message));
@@ -945,6 +974,7 @@
   $('inspectorFields').addEventListener('change',ev=>{if(ev.target.id==='quickFont')previewFontChoice();});
   $('inspectorFields').addEventListener('input',ev=>{if(ev.target.id==='customFontName')previewFontChoice();});
   $('inspectorFields').addEventListener('click',ev=>{
+    if(ev.target.closest('#editClip')){flush();const root=media.clipFor(selected?.el);if(root)videoDialog(root);return;}
     const site=ev.target.closest('[data-site-action]');
     if(site){siteAction(site.dataset.siteAction);return;}
     const merge=ev.target.closest('[data-merge]');
@@ -1006,7 +1036,7 @@
   $('images').onclick=imagesDialog;$('help').onclick=helpDialog;$('importHtml').onclick=importDialog;$('exportHtml').onclick=exportDialog;$('backups').onclick=backupsDialog;
   $('newDoc').onclick=()=>{showModal('새 문서 시작하기','<p>지금 작업은 교체 전에 백업돼요.</p><div class="new-options"><button id="newBlank"><b>빈 문서</b><small>처음부터 자유롭게 구성하기</small></button><button id="newSample"><b>예시 문서</b><small>나의 작은 기록실에서 시작하기</small></button></div>');$('newBlank').onclick=()=>replaceDocument(B.blank(),'새 문서','새 문서 시작 전');$('newSample').onclick=()=>replaceDocument(B.starter('decorated'),'나의 기록','예시 문서 시작 전');};
   $('openProject').onclick=()=>readFile('.json',async(text,name)=>{const raw=JSON.parse(text),data=A.unpack(raw);try{await A.put(data.assets);}catch(_){assetStorageOk=false;toast('이미지는 이번 작업에서 사용할 수 있지만 자동 보관은 실패했어요. 프로젝트로 저장하세요.');}for(const item of data.assets)assets.set(item.id,item);replaceDocument(data.html,data.name||name.replace(/\.json$/,''),'프로젝트 열기 전',U.remapBatch(raw.uploadBatch,data.assetIdMap));},150);
-  $('saveProject').onclick=()=>{flush();backup('프로젝트 저장');download(JSON.stringify(project()),'application/json',filename+'.arca.json');toast('원본 이미지를 포함해 프로젝트를 저장했어요.');};
+  $('saveProject').onclick=()=>{flush();backup('프로젝트 저장');download(JSON.stringify(project()),'application/json',filename+'.arca.json');toast(model.doc.querySelector('[data-arca-local-video]')?'프로젝트 저장 완료 · 기기 영상은 파일로 저장되지 않아요.':'원본 이미지를 포함해 프로젝트를 저장했어요.');};
   $('copySource').onclick=()=>{flush();copy(source);};$('downloadSource').onclick=()=>{flush();download(source,'text/html',filename+'-원본.html');};
   $('undo').onclick=()=>history('undo');$('redo').onclick=()=>history('redo');
   $('findCode').onclick=()=>{showModal('코드에서 찾기','<label class="field">찾을 내용<input id="findValue" placeholder="문장, 태그, 이미지 주소…"></label><div class="modal-actions"><button id="findNext" class="primary">찾기</button></div>');$('findNext').onclick=()=>{const q=$('findValue').value;if(!q)return;let i=source.indexOf(q,code.selectionEnd);if(i<0)i=source.indexOf(q);if(i<0){toast('일치하는 내용을 찾지 못했어요.');return;}closeModal();select(C.atOffset(model,i),{scrollPreview:true});code.focus();code.setSelectionRange(i,i+q.length);code.scrollTop=Math.max(0,(model.lineAt(i)-3)*21);};$('findValue').focus();};

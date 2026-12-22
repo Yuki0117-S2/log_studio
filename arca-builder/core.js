@@ -89,7 +89,8 @@
     if(rec.el.hasAttribute('data-arca-board'))return '디자인 구역';
     if(rec.el.hasAttribute('data-arca-group'))return '묶은 그룹';
     if(rec.el.hasAttribute('data-arca-anchor'))return '배치 칸';
-    if(rec.tag==='video')return '음악 · VIDEO';
+    if(rec.tag==='video')return rec.el.closest('[data-arca-clip]')?'동영상':rec.el.style.height==='54px'?'음악':'동영상 · MP4';
+    if(rec.tag==='iframe'&&rec.el.closest('[data-arca-clip]'))return '동영상 · YouTube';
     if (rec.tag === 'img') return rec.el.getAttribute('alt') || '이미지';
     const text = rec.el.textContent.trim().replace(/\s+/g,' ');
     return text.slice(0,45) || ({hr:'구분선',br:'줄바꿈',td:'빈 셀',div:'빈 구역',iframe:'임베드',video:'동영상'}[rec.tag] || rec.tag);
@@ -242,6 +243,11 @@
     if (kind === 'link' && /^(#|mailto:|tel:)/i.test(v)) return true;
     return false;
   }
+  function mediaUrl(raw){
+    const value=normalizeUrl(raw);
+    if(!/^https:\/\//i.test(value)||/[\s<>"\\\x00-\x1f\x7f]/.test(value)||!safeUrl(value,'media'))return '';
+    return value;
+  }
   // The editable image keeps its handles and crop. Publish its frame separately,
   // after CSS cleanup, so a pasted image only needs max-width and border.
   function publishImageFrame(image){
@@ -339,6 +345,15 @@
         else {el.removeAttribute('src');add(rec,'warn','원본 이미지에 게시용 주소를 연결해 주세요.');}
       }
       el.removeAttribute('data-arca-publish');
+      if(tag==='video'||tag==='iframe'){
+        const src=mediaUrl(el.getAttribute('src'));
+        if(!src){
+          add(rec,'error','게시용 영상에는 신뢰하는 HTTPS 주소가 필요해요. 주소를 연결한 뒤 내보내세요.');
+          el.removeAttribute('src');
+        }else if(expiryInfo(src)?.expired)add(rec,'warn','영상 주소의 만료 시각이 지났어요. 게시용 주소를 확인하세요.');
+      }
+      el.removeAttribute('data-arca-local-video');
+      el.removeAttribute('data-arca-clip');
       el.removeAttribute('data-arca-gallery-item');
       el.removeAttribute('data-arca-note');
       el.removeAttribute('data-arca-pair');
@@ -464,12 +479,22 @@
   function previewHtml(model, result, mode, dark, localImage=()=>null) {
     const doc=(mode==='final'?result.clean:model.doc).cloneNode(true);
     for(const el of [...doc.querySelectorAll('script,link,meta,base,object,embed,template,noscript')])el.remove();
-    for(const el of [...doc.querySelectorAll('iframe,audio')]) {const div=doc.createElement('div');div.setAttribute(model.attr,el.getAttribute(model.attr)||'');div.style.cssText='padding:24px;border:1px dashed #666666;color:#666666;text-align:center';div.textContent='미디어 미리보기 · '+(el.getAttribute('src')||'주소 없음');el.replaceWith(div);}
+    for(const el of [...doc.querySelectorAll('iframe,audio')]) {const div=doc.createElement('div');div.setAttribute(model.attr,el.getAttribute(model.attr)||'');div.style.cssText='padding:24px;border:1px dashed #666666;color:#666666;text-align:center';if(el.closest('span.ratio')){
+        div.style.cssText+=';display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#171921;color:white;font:14px/1.5 sans-serif;overflow:hidden;padding:4px;';
+        div.textContent=(el.getAttribute('src')||'').includes('youtube')?'▶ YouTube · 설정에서 재생 확인':'외부 영상';
+      }else div.textContent='미디어 미리보기 · '+(el.getAttribute('src')||'주소 없음');el.replaceWith(div);}
     for(const el of doc.querySelectorAll('video')){el.removeAttribute('autoplay');el.setAttribute('preload','none');el.setAttribute('controls','');el.setAttribute('playsinline','');}
     for(const el of doc.querySelectorAll('*')) {
       for(const a of [...el.attributes])if(a.name.startsWith('on')||['action','formaction','srcdoc','srcset','ping'].includes(a.name))el.removeAttribute(a.name);
       if(['input','button','select','textarea'].includes(el.localName))el.setAttribute('disabled','');
       if(el.hasAttribute('src')){if(!safeUrl(el.getAttribute('src'),'media'))el.removeAttribute('src');else el.setAttribute('src',normalizeUrl(el.getAttribute('src')));}
+      if(el.localName==='video'){
+        const record=model.byId.get(el.getAttribute(model.attr));
+        const id=record?.el?.getAttribute('data-arca-local-video');
+        const url=id&&window.ArcaMedia?.localUrl(id);
+        if(url&&mode==='edit')el.setAttribute('src',url);
+        el.removeAttribute('data-arca-local-video');
+      }
       const photo=backgroundPhoto(el);
       if(photo)el.style.setProperty('background-image','url("'+photo+'")',el.style.getPropertyPriority('background-image'));
       if(el.localName==='img'){const rec=model.byId.get(el.getAttribute(model.attr));const data=localImage(rec?.el?.getAttribute('src')||'');if(typeof data==='string'&&/^data:image\/(png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/.test(data))el.setAttribute('src',data);}
@@ -485,10 +510,10 @@
       }
     }
     // The iframe has no script capability, navigation capability, or network APIs.
-    const csp="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; frame-src 'none'; media-src https: http:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+    const csp="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; frame-src 'none'; media-src https: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
     const headStyles=window.ArcaSite.preview(mode)+(window.ArcaVisual?.fontLinks||'')+(mode==='edit'?[...doc.head.querySelectorAll('style')].map(x=>x.outerHTML).join(''):'');
     const bodyAttrs=[...doc.body.attributes].map(a=>' '+a.name+'="'+escape(a.value)+'"').join('');
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:80px;min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
   }
-  window.ArcaCore={VOID,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,analyze,captureDetails,restoreDetails,previewHtml};
+  window.ArcaCore={VOID,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
 })();
