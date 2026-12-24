@@ -236,9 +236,34 @@
     els.zoomBtn.textContent = state.fit ? '맞춤 ' + Math.round(viewScale * 100) + '%' : '실제 크기';
   }
 
+  // Keep authored unit values separate from the resolved preview. Source
+  // text, fold state, image replacements and editor offsets stay unchanged.
+  const unitStyles=new WeakMap();
+  function resolvePreview(d) {
+    let record=unitStyles.get(d);
+    if(!record){
+      record={items:[]};
+      for(const el of d.querySelectorAll('style,[style]')){
+        if(el.id===STYLE_ID)continue;
+        const block=el.localName==='style';
+        const css=block?el.textContent:el.getAttribute('style');
+        if(/\d(vh|vw|vmin|vmax)\b/i.test(css))record.items.push({el,block,css});
+      }
+      unitStyles.set(d,record);
+    }
+    if(record.w===state.width&&record.h===window.innerHeight)return;
+    record.w=state.width;record.h=window.innerHeight;
+    for(const {el,block,css} of record.items){
+      const resolved=LogImage.resolveUnits(css,record.w,record.h);
+      if(block)el.textContent=resolved;
+      else el.setAttribute('style',resolved);
+    }
+    if(record.items.length&&replacements.size)applyReplacements(d);
+  }
   function fitHeight(force) {
     var d = doc();
     if (!d || !d.body) return;
+    resolvePreview(d);
     if (force) els.frame.style.height = '0px';
     var h = contentHeight(d);
     if (force || h !== lastHeight) {
@@ -259,19 +284,15 @@
     els.foldCount.textContent = '접기 ' + all.length + ' · 펼침 ' + open;
   }
 
-  function plannedScale(w, h) {
-    var s = state.scale;
-    if (w * s > MAX_SIDE) s = MAX_SIDE / w;
-    if (h * s > MAX_SIDE) s = Math.min(s, MAX_SIDE / h);
-    if (w * h * s * s > MAX_AREA) s = Math.min(s, Math.sqrt(MAX_AREA / (w * h)));
-    return s;
+  function plannedScale(w,h) {
+    return LogImage.fitScale(w,h,state.scale,{maxSide:MAX_SIDE,maxArea:MAX_AREA});
   }
 
   function updateInfo() {
     var d = doc();
     if (!state.loaded || !d || !d.body) { els.sizeInfo.textContent = '그림 1. 원고를 기다리는 중'; return; }
-    var w = d.body.offsetWidth, h = contentHeight(d), s = plannedScale(w, h);
-    var text = '그림 1. 저장 크기 ' + Math.round(w * s).toLocaleString() + ' × ' + Math.round(h * s).toLocaleString() + ' px';
+    var w = Math.max(d.body.offsetWidth,d.body.scrollWidth), h = contentHeight(d), s = plannedScale(w, h);
+    var text = '그림 1. 저장 크기 ' + LogImage.pixels(w * s).toLocaleString() + ' × ' + LogImage.pixels(h * s).toLocaleString() + ' px';
     if (s < state.scale) els.sizeInfo.innerHTML = esc(text) + ' <span class="warn">— 길어서 배율을 ' + s.toFixed(2) + 'x로 낮춤</span>';
     else els.sizeInfo.textContent = text + ' (배율 ' + state.scale + 'x)';
   }
@@ -348,6 +369,7 @@
     state.dirty = source() !== next.source;
     state.loaded = true;
     selId = hoverId = null;
+    resolvePreview(d);
     injectStyle(d);
     restoreFolds(d, folds);
     applyReplacements(d);
@@ -697,24 +719,39 @@
   function unresolved() { return failList.filter(function (u) { return !replacements.has(u); }); }
 
   /* ================= 캡처 ================= */
-  function capture(asBlob) {
-    var d = doc();
-    if (!d || !d.body || !window.htmlToImage) return Promise.reject(new Error('교정지가 준비되지 않았습니다.'));
-    clearAttr('data-hti-sel'); clearAttr('data-hti-hover');
-    var ov0 = d.getElementById(OV_ID); if (ov0) ov0.style.display = 'none';
-    fitHeight(true);
-    var node = d.body, w = node.offsetWidth, h = contentHeight(d), s = plannedScale(w, h), bg = bgValue(), isJpg = state.fmt === 'jpg';
-    var opts = {
-      width: w, height: h, pixelRatio: s, skipAutoScale: true, cacheBust: false,
-      backgroundColor: bg || (isJpg ? '#ffffff' : undefined),
-      imagePlaceholder: EMPTY_GIF,
-      fetchRequestInit: FETCH_INIT,
-      style: { margin: '0' }
-    };
-    var lib = window.htmlToImage;
-    var job = asBlob ? lib.toBlob(node, opts) : isJpg ? lib.toJpeg(node, Object.assign({ quality: 0.92 }, opts)) : lib.toPng(node, opts);
-    return job.then(function (r) { restoreMarks(); return r; }, function (e) { restoreMarks(); throw e; });
+  async function capture(asBlob,split=false) {
+    const d=doc();
+    if(!d?.body)throw Error('교정지가 준비되지 않았습니다.');
+    clearAttr('data-hti-sel');clearAttr('data-hti-hover');
+    const marks=d.getElementById(OV_ID);if(marks)marks.style.display='none';
+    try{
+      await d.fonts.ready;
+      fitHeight(true);
+      if(marks)marks.style.display='none';
+      const node=d.body;
+      const pages=await LogImage.capture(node,{
+        scale:state.scale,fit:!split,limit:split?Number($('pageLimit').value):undefined,
+        format:asBlob?'png':state.fmt,bg:bgValue(),placeholder:EMPTY_GIF,maxSide:MAX_SIDE,maxArea:MAX_AREA
+      });
+      if(split)return pages;
+      return asBlob?pages[0].blob:readAsDataURL(pages[0].blob);
+    }finally{restoreMarks()}
   }
+  $('splitZip').addEventListener('click',async()=>{
+    if(!state.loaded||state.busy)return;
+    setBusy(true,'분할 중…');
+    try{
+      await ready();
+      const pages=await capture(false,true),zip=new JSZip(),stem=safeName(els.fname.value);
+      pages.forEach((page,i)=>zip.file(stem+'_'+String(i+1).padStart(3,'0')+(page.blob.type==='image/jpeg'?'.jpg':'.png'),page.blob));
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(await zip.generateAsync({type:'blob'}));
+      a.download=stem+'.zip';document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      toast(pages.length+'장을 ZIP으로 저장했습니다.'+afterSaveNote(),4200);
+    }catch(err){toast(err.message||'분할 저장에 실패했습니다.',4200)}
+    finally{setBusy(false)}
+  });
   function restoreMarks() {
     drawBoxes();
     if (selId != null) {
@@ -744,7 +781,7 @@
       toast('이미지를 저장했습니다.' + afterSaveNote(), unresolved().length ? 5200 : 2400);
     }).catch(function (err) {
       console.error(err);
-      toast('이미지를 만들지 못했습니다. 내용이 너무 길거나 브라우저가 막았을 수 있습니다.', 4200);
+      toast(err.message || '이미지를 만들지 못했습니다. 자동 분할을 사용해 보세요.', 4200);
     }).then(function () { setBusy(false); });
   }
   function doCopy() {
@@ -840,6 +877,8 @@
     setOn(els.fmtSeg, 'data-f', state.fmt);
     var off = !state.loaded || state.busy;
     els.save.disabled = off;
+    $('splitZip').disabled=off;
+    $('pageLimit').disabled=state.busy;
     els.copyImg.disabled = off || state.fmt !== 'png';
     els.copyImg.title = state.fmt !== 'png' ? '클립보드 복사는 PNG만 지원합니다' : '';
     els.expandAll.disabled = els.collapseAll.disabled = !state.loaded;
