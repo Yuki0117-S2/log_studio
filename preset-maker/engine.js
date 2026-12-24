@@ -159,5 +159,5 @@ window.PM = (() => {
   async function openStore(){return new Promise((resolve,reject)=>{const request=indexedDB.open('log-studio-preset-maker',1);request.onupgradeneeded=()=>request.result.createObjectStore('workspace');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
   async function readStore(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readonly'),r=tx.objectStore('workspace').get('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
   async function writeStore(state){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite');tx.objectStore('workspace').put(clone(state),'state');tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};tx.onabort=()=>reject(tx.error||new Error('저장이 중단되었습니다.'));});}
-  return {esc,clone,uid,palette,seeds,createLog,render,parseBody,imageHTML,documentHTML,sanitize,analyze,describeField,fieldRoles,fieldNames,sampleHTML,url,readStore,writeStore,fontURL};
+  return {esc,clone,uid,palette,seeds,createLog,render,parseBody,imageHTML,documentHTML,sanitize,analyze,describeField,fieldRoles,fieldNames,sampleHTML,url,openStore,readStore,writeStore,fontURL};
 })();

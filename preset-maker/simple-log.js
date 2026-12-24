@@ -996,6 +996,7 @@ function generate(isPreview){
         lines[j]=speech.speech;
       }
 
+      if(/^\[IMG(?:\s+|:data:image\/)/i.test(L)&&/^(?:\[IMG\s+(?:https?:\/\/|\/\/|data:image\/)|\[IMG:data:image\/)/i.test(L)){out+=common(L,j);return}
       var im=autoImage?[null,autoImage.name]:L.match(/^\[IMG:([^\]]+)\]$/i);
       if(im){
         var pt=autoImage?{key:autoImage.name}:parseImgTag(im[1]), key=pt.key, tagW=pt.w, noCard=pt.noCard, IAi=pt.al||(st.imgAlign&&st.imgAlign!=='auto'?st.imgAlign:IA);
@@ -2224,7 +2225,7 @@ document.querySelectorAll('input[type=color][data-k]').forEach(function(c){
 });
 
    if(mode==='defaults')return S;
-   if(mode==='output')return generate(false);
+   if(mode==='output')return generate(false);if(mode==='plus')return generate(true);
    initFormat();
    renderAll();
    return {output(){const html=generate(false);$('warn').textContent=[...new Set(warnings)].join('\n');return html}};
@@ -2280,5 +2281,6 @@ document.querySelectorAll('input[type=color][data-k]').forEach(function(c){
    if(active.has(log))return active.get(log).output();
    return editor(document.createElement('div'),withVisibility(log),null,'output');
  }
- return {preset,initialize,mount,enter,leave,output};
+ function forPreview(log){return editor(document.createElement('div'),withVisibility(log),null,'plus')}
+ return {preset,initialize,mount,enter,leave,output,forPreview};
 })();
