@@ -25,31 +25,104 @@ window.PlusRender = (() => {
   const stamp = (s, i) => s.id + ':' + i;
   const marker = /^\[(?:HR\d?|GAP|\/?접기[^\]]*)\]$/i;
   const originalProse = (v, l) => v.trim() && !marker.test(v.trim()) && !photo(v, l);
+  // Only the extra physical lines on the longer side may be ignored.
+  // Inspect the raw lines: a hidden block is not an empty line.
+  function comparableRows(t, o, saved) {
+    // Filling an already confirmed blank slot must not shift earlier pairs.
+    // A change in either line count invalidates the saved layout.
+    if (t.length > o.length && saved?.body === t.length && saved.original === o.length) return true;
+    const longer = t.length > o.length ? t : o;
+    for (let i = Math.min(t.length, o.length); i < longer.length; i++)
+      if (longer[i].trim()) return false;
+    return true;
+  }
   function alignedRows(t, o, l) {
     // A trailing blank can make counts match when a photo has no matching slot.
-    return o.length === t.length && !t.some((v, i) =>
-      v.includes('[') && o[i].trim() && !photo(o[i], l) && photo(v, l));
+    return comparableRows(t, o) && !t.some((v, i) =>
+      v.includes('[') && o[i]?.trim() && !photo(o[i], l) && photo(v, l));
+  }
+  function pairingMode(t, o, l, preferred, saved) {
+    if (preferred === 'rows' || preferred === 'prose')
+      return comparableRows(t, o, saved) ? preferred : 'prose';
+    return alignedRows(t, o, l) ? 'rows' : 'prose';
+  }
+  // Pair the complete scene before any row selection. Only positions matter:
+  // different languages need not share a single character.
+  function pairing(l, s) {
+    const t = lines(s.body), o = lines(s.parallel);
+    const body = maskLines(t, l.plus?.noise);
+    const originals = maskLines(o, l.plus?.noise);
+    const equal = t.length === o.length;
+    const confirmed = s.parallelMode === 'rows' || s.parallelMode === 'prose';
+    const comparable = comparableRows(t, o, confirmed && s.parallelSlots);
+    const pairs = [], pending = [];
+    let difference = null;
+    const mode = pairingMode(t, o, l, s.parallelMode, s.parallelSlots);
+    const fallback = s.parallelMode === 'rows' && mode === 'prose';
+    if (s.parallel) {
+      const slots = [], byRow = [];
+      for (let i = 0; i < originals.length; i++)
+        if (originals[i] && originalProse(originals[i], l)) {
+          slots.push(i);
+          byRow[i] = i;
+        }
+      let j = 0;
+      for (let i = 0; i < body.length; i++) {
+        if (!body[i] || !originalProse(body[i], l)) continue;
+        const prose = slots[j++];
+        const row = byRow[i];
+        if (comparable && row !== prose) {
+          difference ??= { i, row, prose };
+          if (!confirmed) pending[i] = true;
+        }
+        // Flag only affected lines. The saved choice and actual pair stay untouched.
+        if (fallback && row !== prose) pending[i] = 'fallback';
+        const source = mode === 'prose' ? prose : row;
+        if (source !== undefined) pairs[i] = originals[source];
+      }
+    }
+    return { t, body, originals, pairs, mode, difference, equal, comparable, pending };
   }
   function rows(l, includeHidden = false) {
     let out = [];
     l.scenes.forEach((s, n) => {
       if (!includeHidden && s.hidden) return;
-      const o = lines(s.parallel),
-        t = lines(s.body);
-      let j = 0;
-      // When an image adds a row only to the translation, align prose with prose.
-      const compact = alignedRows(t, o, l) ? null : o.filter(v => originalProse(v, l));
+      const { t, body, pairs, pending } = pairing(l, s);
       for (let i = 0; i < t.length; i++) {
         const line = t[i],
           img = photo(line, l),
           key = stamp(s, i),
           say = img ? null : speech(line);
-        const prose = line.trim() && !img && !marker.test(line.trim());
-        const orig = !prose ? '' : compact ? compact[j++] : o[i];
-        out.push({ key, n, i, s, line, img, say, orig: orig || '' });
+        const item = { key, n, i, s, line, img, say, orig: pairs[i] || '', shown: body[i] };
+        if (pending[i]) item.checkPair = pending[i];
+        out.push(item);
       }
     });
     return out;
+  }
+  // Use the same scene and row scope as the export. Never embed the notice in the output.
+  function pairingWarning(l, items, { excerpt = false } = {}) {
+    const dual = l.plus?.dual;
+    if (!excerpt && !['all', 'fold', 'say'].includes(dual)) return '';
+    const scenes = new Set(), fallback = new Set();
+    // Excerpts include selected originals independently of the main output filters.
+    const display = excerpt ? null : lineFormatter(l.plus);
+    for (const r of items ?? rows(l)) {
+      if (!r.checkPair || r.s.hidden) continue;
+      if (display) {
+        const line = display(r);
+        if (!line?.trim() || !includeOriginal(dual, r, line)) continue;
+      }
+      (r.checkPair === 'fallback' ? fallback : scenes).add(r.n + 1);
+    }
+    const notices = [];
+    if (fallback.size)
+      notices.push('원문 연결 변경 · 장면 ' + [...fallback].join(', ') +
+        '\n줄 수가 달라 ‘같은 줄끼리’ 대신 문단 순서로 연결 중이에요. 규칙 → 원문 병기에서 본문과 줄 수를 맞춘 뒤 ‘원문 적용’을 눌러 주세요. 원문이 없는 자리는 빈 줄로 두세요.');
+    if (scenes.size)
+      notices.push('원문 연결 확인 · 장면 ' + [...scenes].join(', ') +
+        '\n짝이 달라질 수 있어요. 규칙 → 원문 병기에서 연결 방식을 확인하고 ‘원문 적용’을 눌러 주세요.');
+    return notices.join('\n\n');
   }
   function gallery(l) {
     let a = [];
@@ -89,6 +162,37 @@ window.PlusRender = (() => {
     collect(l.scenes, '장면 이미지');
     return a;
   }
+  function pairedTag(first, last) {
+    const tag = first.match(/^<([\p{L}\d_.:-]+)(?:\s[^<>]*)?>$/u);
+    if (tag) return !/\/\s*>$/.test(first) && last.toLowerCase() === '</' + tag[1].toLowerCase() + '>';
+    for (const [open, close] of ['[]', '【】', '〔〕', '《》', '{}', '（）', '()', '┌┘', '╔╝', '┏┛']) {
+      if (!first.startsWith(open) || !first.endsWith(close)) continue;
+      const name = first.slice(1, -1).toLowerCase();
+      if (!name.trim() || name.includes(open) || name.includes(close)) return false;
+      return last.toLowerCase() === open + '/' + name + close ||
+        last.toLowerCase() === open + name + ' 끝' + close;
+    }
+    return false;
+  }
+  function nestedRanges(chunk, first, last, offset, intervals) {
+    // Scan the two literal delimiters independently, once each. A matched outer
+    // pair replaces its children. An unclosed opener leaves only complete pairs hidden.
+    const stack = [];
+    let start = chunk.indexOf(first), end = chunk.indexOf(last);
+    while (end !== -1) {
+      if (start !== -1 && start < end) {
+        stack.push({ start, count: intervals.length });
+        start = chunk.indexOf(first, start + first.length);
+      } else {
+        const open = stack.pop();
+        if (open) {
+          intervals.length = open.count;
+          intervals.push({ start: offset + open.start, end: offset + end + last.length });
+        }
+        end = chunk.indexOf(last, end + last.length);
+      }
+    }
+  }
   function hiddenRanges(body, patterns) {
     const intervals = [];
     let rows;
@@ -101,9 +205,15 @@ window.PlusRender = (() => {
       if (!first || !last) continue;
       // Keep scene-relative positions for row selection and parallel text.
       // A missing closing delimiter in one row cannot consume the next row.
+      const paired = pieces.length === 2 && pairedTag(first, last);
       const chunks = item.lineOnly ? (rows ??= body.split('\n')) : [body];
       let offset = 0;
       for (const chunk of chunks) {
+        if (paired) {
+          nestedRanges(chunk, first, last, offset, intervals);
+          offset += chunk.length + 1;
+          continue;
+        }
         let start = 0;
         while ((start = chunk.indexOf(first, start)) !== -1) {
           let end = start + first.length;
@@ -123,12 +233,32 @@ window.PlusRender = (() => {
     }
     return intervals.sort((a, b) => a.start - b.start);
   }
-  function project(l, all = rows(l), opt = {}) {
-    const x = l.plus || {},
-      groups = new Map(),
-      refs = new Map(),
-      rules = new Map((x.styled || []).map((a) => [a.raw, a.text]));
-    const allowed = opt.pick;
+  // Resolve a complete scene before picking rows or matching the two languages.
+  // null marks a hidden line, distinct from an intentional blank line.
+  function maskLines(input, patterns) {
+    if (!patterns?.length) return input;
+    const ranges = hiddenRanges(input.join('\n'), patterns);
+    if (!ranges.length) return input;
+    let start = 0, first = 0;
+    return input.map(line => {
+      const end = start + line.length;
+      while (first < ranges.length && ranges[first].end <= start) first++;
+      let cursor = start, text = '';
+      for (let i = first; i < ranges.length && ranges[i].start < end; i++) {
+        const span = ranges[i];
+        if (span.start > cursor) text += line.slice(cursor - start, span.start - start);
+        cursor = Math.max(cursor, span.end);
+        if (cursor >= end) break;
+      }
+      text += line.slice(cursor - start);
+      const removed = cursor !== start && !text.trim();
+      start = end + 1;
+      return removed ? null : text;
+    });
+  }
+  // Keep the pre-export notice in sync with alias, style and dialogue filters.
+  function lineFormatter(x) {
+    const rules = new Map((x.styled || []).map((a) => [a.raw, a.text]));
     const names = new Map((x.alias || []).filter((a) => a.from).map((a) => [a.from, a.to || '']));
     const pattern = names.size
       ? new RegExp(
@@ -139,35 +269,32 @@ window.PlusRender = (() => {
           'g',
         )
       : null;
+    return r => {
+      let line = r.shown;
+      if (line === null || r.img) return line;
+      if (pattern) line = line.replace(pattern, (name) => names.get(name));
+      return rules.has(line) ? rules.get(line) : line;
+    };
+  }
+  function includeOriginal(dual, r, line) {
+    return dual === 'fold' || dual === 'all' || (dual === 'say' && (r.say || /["“「『‘']/.test(line)));
+  }
+  function project(l, all = rows(l), opt = {}) {
+    const x = l.plus || {},
+      groups = new Map(),
+      refs = new Map(),
+      display = lineFormatter(x);
+    const allowed = opt.pick;
     for (const r of all) {
       let g = groups.get(r.s);
       if (!g) {
-        g = { source: lines(r.s.body).join('\n'), data: [], offset: 0, orig: [] };
+        g = { data: [], orig: [] };
         groups.set(r.s, g);
-        g.hides = hiddenRanges(g.source, x.noise);
       }
-      const start = g.offset,
-        end = start + r.line.length;
-      g.offset = end + 1;
       if (allowed && !allowed.has(r.key)) continue;
       if (r.img && x.hidden?.includes(r.img)) continue;
-      let line = r.line;
-      if (g.hides.length) {
-        let i = start,
-          text = '';
-        for (const a of g.hides) {
-          if (a.start >= end) break;
-          if (a.end <= i) continue;
-          text += g.source.slice(i, Math.max(i, a.start));
-          i = Math.max(i, a.end);
-        }
-        line = text + g.source.slice(i, end);
-        if (!line.trim() && i !== start) continue;
-      }
-      if (!r.img) {
-        if (pattern) line = line.replace(pattern, (name) => names.get(name));
-        if (rules.has(line)) line = rules.get(line);
-      }
+      const line = display(r);
+      if (line === null) continue;
       let add = (t, kind = 'source') => {
         for (let part of lines(t)) {
           refs.set(stamp(r.s, g.data.length), { ...r, kind, shown: part });
@@ -177,8 +304,7 @@ window.PlusRender = (() => {
       add(line);
       if (!r.orig.trim() || r.img || !line.trim()) continue;
       if (x.dual === 'fold') g.orig.push([r, r.orig]);
-      if (x.dual === 'all' || (x.dual === 'say' && (r.say || /["“「『‘']/.test(line))))
-        add(r.orig, 'original');
+      else if (includeOriginal(x.dual, r, line)) add(r.orig, 'original');
     }
     const scenes = [];
     for (const [s, g] of groups) {
@@ -263,6 +389,8 @@ window.PlusRender = (() => {
     const doc = parse(html),
       root = doc.body;
     if (mono(v)) {
+      // Web documents and images use the preview's photos without its append controls.
+      if (opt.excludeEditorControls) root.querySelectorAll('[data-pend]').forEach(node => node.remove());
       for (const node of root.querySelectorAll('[data-pl],[data-pi],[data-card]')) {
         let [j, i] = (node.dataset.pl || node.dataset.pi || node.dataset.card).split(':');
         if (!scenes[j]) continue;
@@ -513,6 +641,9 @@ window.PlusRender = (() => {
     clean,
     forDownload,
     rows,
+    pairing,
+    pairingMode,
+    pairingWarning,
     alignedRows,
     photo,
     gallery,

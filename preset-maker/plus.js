@@ -145,7 +145,7 @@ window.PMPlus = (() => {
       if (['recent','find'].includes(id)) return '';
       let group;
       if (tab === 'rules')
-        group = { alias: 'alias', noise: 'noise', 'noise-scope':'noise', 'easy-scope':'easy', rules: 'regex', dual: 'dual', original: 'dual', sample:'easy', pattern:'easy', effect:'easy', replacement:'easy' }[id];
+        group = { alias: 'alias', noise: 'noise', 'noise-scope':'noise', 'easy-scope':'easy', rules: 'regex', dual: 'dual', original: 'dual', pairing: 'dual', sample:'easy', pattern:'easy', effect:'easy', replacement:'easy' }[id];
       if (
         tab === 'text' &&
         /^(title|subtitle|scene-title|archive|prompt|model|credits|person\d+|desc\d+)$/.test(id)
@@ -156,7 +156,7 @@ window.PMPlus = (() => {
         group = id === 'name' ? 'store' : ['paper', 'ink', 'accent'].includes(id) ? 'color' : 'decorate';
       if (tab === 'banner') group = 'banner';
       if (!group) return '';
-      const scene = ['scene-title', 'original'].includes(id) ? active?.s?.id || '' : '';
+      const scene = ['scene-title', 'original', 'pairing'].includes(id) ? active?.s?.id || '' : '';
       return [group, id, scene].join(':');
     }
     const draftValue = (n) => (n.type === 'checkbox' ? n.checked : n.value);
@@ -241,7 +241,7 @@ window.PMPlus = (() => {
       }
     }
     function record(s) {
-      history.push([s, s.body, s.parallel, active?.key, s.plusEdited]);
+      history.push([s, s.body, s.parallel, active?.key, s.plusEdited, s.parallelMode, s.parallelSlots]);
       if (history.length > 25) history.shift();
       future.length = 0;
     }
@@ -249,15 +249,23 @@ window.PMPlus = (() => {
       const redo = a === future;
       if (!a.length)
         return tell(redo ? '다시 실행할 원고 편집이 없어요.' : '이 탭에서 되돌릴 원고 편집이 없어요.');
-      const [s, body, parallel, k, edits] = a.pop();
-      b.push([s, s.body, s.parallel, active?.key, s.plusEdited]);
+      const [s, body, parallel, k, edits, mode, slots] = a.pop();
+      b.push([s, s.body, s.parallel, active?.key, s.plusEdited, s.parallelMode, s.parallelSlots]);
       s.body = body;
       s.parallel = parallel;
+      if (mode === undefined) delete s.parallelMode;
+      else s.parallelMode = mode;
+      if (slots === undefined) delete s.parallelSlots;
+      else s.parallelSlots = slots;
       s.plusEdited = edits;
       resetAnchor();
       selected.clear();
       active = { key: k };
       commit(redo ? '원고 변경을 다시 실행했어요.' : '원고 변경을 되돌렸어요.');
+    }
+    function rememberSlots(s, body, original) {
+      if (body > original) s.parallelSlots = { body, original };
+      else delete s.parallelSlots;
     }
     function replaceLine(next, insert = false, ref = active) {
       if (!ref) return err('편집할 장면을 선택하세요.');
@@ -270,12 +278,15 @@ window.PMPlus = (() => {
         count = insert ? 0 : 1,
         parts = R.lines(next);
       const orig = R.lines(s.parallel);
-      if (s.parallel && R.alignedRows(t, orig, l)) {
+      if (s.parallel && parts.length !== count && R.pairingMode(t, orig, l, s.parallelMode, s.parallelSlots) === 'rows') {
+        // A trailing blank in the body may have no physical slot in the original yet.
+        while (orig.length < at + count) orig.push('');
         const textAt = R.photo(parts[0], l)
           ? Math.max(0, parts.findIndex((v) => v.trim() && !R.photo(v, l)))
           : 0;
         orig.splice(at, count, ...parts.map((_, j) => (j === textAt && !insert ? orig[at] : '')));
-        s.parallel = orig.join(sep);
+        s.parallel = orig.join(s.parallel.match(/\r\n?|\n/)?.[0] || sep);
+        if (s.parallelMode === 'rows') rememberSlots(s, t.length + parts.length - count, orig.length);
       }
       t.splice(at, count, ...parts);
       s.body = t.join(sep);
@@ -459,14 +470,18 @@ window.PMPlus = (() => {
         excerpt: excerptUI,
         out: outputUI,
       }[tab]();
+      // Setting the value directly also preserves a leading empty line.
+      if (tab === 'rules' && active) el('original').value = active.s.parallel ?? '';
       restoreDrafts();
       clearTimeout(easyTimer);
       if (tab === 'rules') {
+        updatePairing();
         renderCandidates();
         el('easy').ontoggle = ev => { if (ev.target.isConnected) easyOpen=ev.target.open; };
         easyPreview();
         noisePreview();
       }
+      if (tab === 'out' || tab === 'excerpt') updatePairWarning();
       if (tab === 'media' && val('url')) C.previewAddress(el('url'));
       if (tab === 'banner' && drafts.has('banner:banner-url:')) bannerFeedback();
       const hasDraft = [...drafts.values()].some((d) => d.tab === tab);
@@ -1225,10 +1240,13 @@ window.PMPlus = (() => {
       let count=0, example='';
       const enabled={...item,enabled:true};
       for (const scene of l.scenes) if (!scene.hidden) {
-        const body=R.lines(scene.body).join('\n');
-        const hits=R.hiddenRanges(body,[enabled]);
-        count+=hits.length;
-        if (!example && hits.length) example=body.slice(hits[0].start,Math.min(hits[0].end,hits[0].start+120));
+        for (const source of [scene.body,scene.parallel]) {
+          if (!source) continue;
+          const body=R.lines(source).join('\n');
+          const hits=R.hiddenRanges(body,[enabled]);
+          count+=hits.length;
+          if (!example && hits.length) example=body.slice(hits[0].start,Math.min(hits[0].end,hits[0].start+120));
+        }
       }
       return {count,example};
     }
@@ -1431,6 +1449,34 @@ window.PMPlus = (() => {
         await applyRules([...rules,rule],true);
       }
     }
+    function updatePairing() {
+      if (!active || !el('original')) return;
+      const parallel = val('original');
+      const plan = R.pairing(l, { ...active.s, parallel });
+      const select = el('pairing'), diff = plan.difference;
+      if (!drafts.has(draftKey(select))) {
+        select.value = plan.mode;
+        initial.set(select, select.value);
+      }
+      el('pair-choice').hidden = !diff;
+      const hint = el('pair-note');
+      hint.hidden = !parallel.trim() || (plan.comparable && !diff);
+      if (hint.hidden) { hint.textContent = ''; return; }
+      if (!diff) {
+        hint.textContent = '본문 ' + plan.t.length + '줄 · 원문 ' + plan.originals.length +
+          '줄. 줄 수가 달라서 보이는 문단 순서대로 연결해요. 양쪽에서 숨길 내용은 각각 규칙에 등록하세요.';
+        return;
+      }
+      const sample = (text) => {
+        const chars = Array.from(text.trim().slice(0, 64));
+        return chars.slice(0, 30).join('') + (chars.length > 30 ? '…' : '');
+      };
+      const candidate = i => i === undefined ? '원문 없음' : (i + 1) + '행 ‘' + sample(plan.originals[i]) + '’';
+      const extra = plan.equal ? '' : '본문 ' + plan.t.length + '줄 · 원문 ' + plan.originals.length +
+        '줄. 끝에 남는 칸을 비워 두고 같은 줄끼리 연결할 수 있어요.\n';
+      hint.textContent = extra + '본문 ' + (diff.i + 1) + '행 ‘' + sample(plan.body[diff.i]) + '’의 짝을 확인하세요.\n' +
+        '같은 줄  →  ' + candidate(diff.row) + '\n문단 순서  →  ' + candidate(diff.prose);
+    }
     function rulesUI() {
       return (
         ruleBox() + syntaxGuide() +
@@ -1442,10 +1488,15 @@ window.PMPlus = (() => {
             ['say', '대사 · 속마음만'],
             ['all', '문단마다'],
           ]),
-          note(
-            '본문에 번역문을 넣고 이곳에 원문을 같은 줄 수로 넣으세요. 줄 수가 다르면 비어 있지 않은 문단 순으로 연결합니다.',
-          ),
-          active ? area('original', '장면 ' + (active.n + 1) + ' 원문', active.s.parallel, 5) : '',
+          note('본문에 번역문을, 여기에 원문을 넣으세요. 마지막 줄바꿈도 한 줄로 세요.'),
+          active ? area('original', '장면 ' + (active.n + 1) + ' 원문', '', 5) +
+            '<p id="px-pair-note" class="px-example" role="status" hidden></p>' +
+            '<div id="px-pair-choice" hidden>' +
+            select('pairing', '이 장면의 원문 연결', active.s.parallelMode, [
+              ['rows', '같은 줄끼리 · 빈칸 유지'],
+              ['prose', '보이는 문단 순서대로'],
+            ]) + note('빈칸을 유지하려면 같은 줄끼리, 숨긴 줄과 빈 줄을 건너뛰려면 문단 순서를 고르세요. ‘원문 적용’을 누르면 이 장면에 선택을 저장해요.') +
+            '</div>' : '',
           btn('원문 적용', 'dual', '', true),
         ) +
         box(
@@ -1460,6 +1511,7 @@ window.PMPlus = (() => {
         ) +
         box(
           h('숨길 블록 · 최대 24개'),
+          note('표시 중인 장면의 본문과 원문 병기 칸에서 각각 찾아 합산해요. 숨김은 출력에만 적용돼요.'),
           area('noise', '변수는 ... 로, 말줄임표를 유지할 때는 {값}으로 표시하세요. 예시 <STAT>...</STAT>'),
           scopeChoice('noise-scope'),
           '<div id="px-noise-result" class="px-example" role="status" hidden></div>',
@@ -1516,12 +1568,14 @@ window.PMPlus = (() => {
         `<div style="box-sizing:border-box;max-width:820px;margin:auto;padding:6%;background:${t.card};color:${t.text};font:16px/1.85 serif;overflow-wrap:anywhere;border-top:3px solid ${t.accent}">${inner}</div>`,
       );
     }
+    const pairNotice = '<small id="px-pair-warning" class="px-example px-no-match" role="status" hidden></small>';
     function excerptUI() {
       return (
         box(
           h('선택 ' + selected.size + '행'),
           field('et', '발췌 제목', excerpt.title),
           row(check('ef', '접기', excerpt.fold), check('eo', '원문 포함', excerpt.orig)),
+          pairNotice,
           field('el', '접기 제목', excerpt.label),
           row(
             btn('발췌 미리보기', 'ep'),
@@ -1538,6 +1592,7 @@ window.PMPlus = (() => {
       return (
         box(
           h('출력 범위'),
+          pairNotice,
           select('range', '대상', 'all', [
             ['all', '표시 중인 전체 로그'],
             ['choose', '체크한 장면만'],
@@ -1606,11 +1661,23 @@ window.PMPlus = (() => {
         )
       );
     }
+    function outputRows() {
+      const choice = val('range');
+      if (choice === 'all') return all;
+      if (choice === 'picked') return picked();
+      const included = new Set(l.scenes.filter((s, i) => !s.hidden && on('s' + i)));
+      return all.filter(r => included.has(r.s));
+    }
+    function updatePairWarning() {
+      const notice = el('pair-warning');
+      const message = tab === 'excerpt'
+        ? (excerpt.orig ? R.pairingWarning(l, picked(), { excerpt: true }) : '')
+        : R.pairingWarning(l, outputRows());
+      notice.textContent = message;
+      notice.hidden = !message;
+    }
     function range() {
-      let choice = val('range'),
-        a = all.filter(
-          (r) => choice === 'all' || (choice === 'choose' ? on('s' + r.n) : selected.has(r.key)),
-        );
+      const a = outputRows();
       if (!a.length) err('출력할 장면이나 행을 선택하세요.');
       return a;
     }
@@ -1659,11 +1726,14 @@ window.PMPlus = (() => {
       let web = val('type') === 'web',
         warnings = new Set(),
         hasContent = false;
-      code = groups(range())
+      const selectedRows = range();
+      const pairingNotice = R.pairingWarning(l, selectedRows);
+      code = groups(selectedRows)
         .map((a, i) => {
           const source = R.clean(
             R.render(l, {
               publish: !web,
+              excludeEditorControls: web,
               pick: keys(a),
               tail: hasContent && on('first'),
               fold: val('fold'),
@@ -1681,6 +1751,7 @@ window.PMPlus = (() => {
       if (!code.length) err('출력할 원고가 없습니다.');
       el('html').innerHTML =
         note(code.length + '개 파트') +
+        (pairingNotice ? '<small class="px-example px-no-match">' + e(pairingNotice) + '</small>' : '') +
         (warnings.size
           ? '<details><summary>게시 전 확인 ' +
             warnings.size +
@@ -1707,17 +1778,19 @@ window.PMPlus = (() => {
     }
     async function makePng(split) {
       const w = val('pw') === 'custom' ? num('cw', 320, 1800, 820) : +val('pw'),
-        src = R.render(l, { pick: keys(range()) });
+        src = R.render(l, { pick: keys(range()), excludeEditorControls: true });
       if (!src.trim()) err('출력할 내용이 없어요.');
-      el('png').textContent = '이미지를 준비하고 있어요…';
-      const results = await LogImage.fromHTML(src, w, theme().card, {
-        css: C.reset,
-        embed: C.embed,
-        format: val('format'),
-        scale: split ? +val('scale') : undefined,
-        limit: split ? +val('ph') : undefined,
-      });
+      const format = val('format');
+      tell('이미지를 준비하고 있어요…');
+      const results = await LogExport.run(
+        { split, scale: +val('scale'), limit: +val('ph') },
+        job => LogImage.fromHTML(src, w, theme().card, {
+          css: C.reset, embed: C.embed, format, job,
+        }),
+      );
       if (!dlg.open) return;
+      if (!results) return tell('이미지 만들기를 취소했어요.');
+      tell('이미지 ' + results.length + '장을 만들었어요.');
       cleanup();
       pages = results;
       for (const page of pages) {
@@ -2154,7 +2227,14 @@ window.PMPlus = (() => {
         case 'dual':
           if (active) {
             record(active.s);
-            active.s.parallel = val('original');
+            const original = val('original');
+            if (R.lines(active.s.parallel).join('\n') !== original) active.s.parallel = original;
+            if (!el('pair-choice').hidden) {
+              active.s.parallelMode = val('pairing');
+              rememberSlots(active.s, R.lines(active.s.body).length, R.lines(original).length);
+            } else if (active.s.parallelSlots && active.s.parallelSlots.original !== R.lines(original).length) {
+              delete active.s.parallelSlots;
+            }
           }
           x.dual = val('dual');
           applied('dual');
@@ -2298,6 +2378,10 @@ window.PMPlus = (() => {
       } finally {
         locked = false;
         b.disabled = false;
+        // Keep a held Escape inside the editor, where repeated keydowns are ignored.
+        if (['png', 'pages'].includes(b.dataset.do) && dlg.open && b.isConnected &&
+            document.activeElement === document.body)
+          b.focus({ preventScroll: true });
       }
     };
     // Repeated native dialog cancellation may become non-cancelable in Chromium.
@@ -2371,6 +2455,7 @@ window.PMPlus = (() => {
         return;
       }
       const id = ev.target.id;
+      if (id === 'px-original') updatePairing();
       if (id === 'px-url') C.previewAddress(ev.target);
       if (id === 'px-banner-url') bannerFeedback();
       if (id === 'px-search' || id === 'px-filter') {
@@ -2390,8 +2475,10 @@ window.PMPlus = (() => {
           host.querySelector('[data-do="full"]')?.closest('.px-box')?.remove();
         } else panel(false);
       }
-      if (tab === 'excerpt')
+      if (tab === 'excerpt') {
         Object.assign(excerpt, { title: val('et'), orig: on('eo'), fold: on('ef'), label: val('el') });
+        if (id === 'px-eo') updatePairWarning();
+      }
       if (tab === 'out') {
         if (
           ['px-range', 'px-fold', 'px-type', 'px-split', 'px-limit', 'px-first'].includes(id) ||
@@ -2404,6 +2491,7 @@ window.PMPlus = (() => {
         )
           el('png').replaceChildren();
         if (/^px-s[0-9]+$/.test(id)) el('range').value = 'choose';
+        if (id === 'px-range' || /^px-s[0-9]+$/.test(id)) updatePairWarning();
       }
       if (id === 'px-range') el('scene-list').open = val('range') === 'choose';
       if (id === 'px-split') el('limit').value = val('split') === 'chars' ? 5000 : 1;
