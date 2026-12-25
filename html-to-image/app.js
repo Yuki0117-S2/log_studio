@@ -293,7 +293,8 @@
     if (!state.loaded || !d || !d.body) { els.sizeInfo.textContent = '그림 1. 원고를 기다리는 중'; return; }
     var w = Math.max(d.body.offsetWidth,d.body.scrollWidth), h = contentHeight(d), s = plannedScale(w, h);
     var text = '그림 1. 저장 크기 ' + LogImage.pixels(w * s).toLocaleString() + ' × ' + LogImage.pixels(h * s).toLocaleString() + ' px';
-    if (s < state.scale) els.sizeInfo.innerHTML = esc(text) + ' <span class="warn">— 길어서 배율을 ' + s.toFixed(2) + 'x로 낮춤</span>';
+    if (s < state.scale) els.sizeInfo.innerHTML = '<span class="warn">저장 시 분할 또는 축소 선택</span> · 축소 시 ' +
+      LogImage.pixels(w * s).toLocaleString() + ' × ' + LogImage.pixels(h * s).toLocaleString() + ' px';
     else els.sizeInfo.textContent = text + ' (배율 ' + state.scale + 'x)';
   }
 
@@ -719,39 +720,47 @@
   function unresolved() { return failList.filter(function (u) { return !replacements.has(u); }); }
 
   /* ================= 캡처 ================= */
-  async function capture(asBlob,split=false) {
-    const d=doc();
-    if(!d?.body)throw Error('교정지가 준비되지 않았습니다.');
-    clearAttr('data-hti-sel');clearAttr('data-hti-hover');
-    const marks=d.getElementById(OV_ID);if(marks)marks.style.display='none';
-    try{
-      await d.fonts.ready;
+  async function capture(asBlob, job) {
+    const d = doc();
+    if (!d?.body) throw Error('교정지가 준비되지 않았습니다.');
+    clearAttr('data-hti-sel');
+    clearAttr('data-hti-hover');
+    const marks = d.getElementById(OV_ID);
+    if (marks) marks.style.display = 'none';
+    try {
+      if (job) await job.wait(d.fonts.ready);
+      else await d.fonts.ready;
       fitHeight(true);
-      if(marks)marks.style.display='none';
-      const node=d.body;
-      const pages=await LogImage.capture(node,{
-        scale:state.scale,fit:!split,limit:split?Number($('pageLimit').value):undefined,
-        format:asBlob?'png':state.fmt,bg:bgValue(),placeholder:EMPTY_GIF,maxSide:MAX_SIDE,maxArea:MAX_AREA
+      if (marks) marks.style.display = 'none';
+      const pages = await LogImage.capture(d.body, {
+        scale: state.scale, fit: asBlob, job,
+        format: asBlob ? 'png' : state.fmt, bg: bgValue(), placeholder: EMPTY_GIF,
+        maxSide: MAX_SIDE, maxArea: MAX_AREA
       });
-      if(split)return pages;
-      return asBlob?pages[0].blob:readAsDataURL(pages[0].blob);
-    }finally{restoreMarks()}
+      return asBlob ? pages[0].blob : pages;
+    } finally {
+      restoreMarks();
+    }
   }
-  $('splitZip').addEventListener('click',async()=>{
-    if(!state.loaded||state.busy)return;
-    setBusy(true,'분할 중…');
-    try{
-      await ready();
-      const pages=await capture(false,true),zip=new JSZip(),stem=safeName(els.fname.value);
-      pages.forEach((page,i)=>zip.file(stem+'_'+String(i+1).padStart(3,'0')+(page.blob.type==='image/jpeg'?'.jpg':'.png'),page.blob));
-      const a=document.createElement('a');
-      a.href=URL.createObjectURL(await zip.generateAsync({type:'blob'}));
-      a.download=stem+'.zip';document.body.append(a);a.click();a.remove();
-      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-      toast(pages.length+'장을 ZIP으로 저장했습니다.'+afterSaveNote(),4200);
-    }catch(err){toast(err.message||'분할 저장에 실패했습니다.',4200)}
-    finally{setBusy(false)}
-  });
+  async function prepareFile(job) {
+    await job.wait(ready());
+    const pages = await capture(false, job);
+    const stem = safeName(els.fname.value);
+    const ext = pages[0].blob.type === 'image/jpeg' ? '.jpg' : '.png';
+    if (!job.split) return { blob: pages[0].blob, name: stem + ext };
+    job.status('이미지 ' + pages.length + '장을 ZIP으로 묶고 있어요.');
+    const zip = new JSZip();
+    pages.forEach((page, i) => zip.file(stem + '_' + String(i + 1).padStart(3, '0') + ext, page.blob));
+    const stream = zip.generateInternalStream({ type: 'blob' });
+    const stop = () => stream.pause();
+    job.signal.addEventListener('abort', stop, { once: true });
+    try {
+      const blob = await job.wait(stream.accumulate());
+      return { blob, name: stem + '.zip', count: pages.length };
+    } finally {
+      job.signal.removeEventListener('abort', stop);
+    }
+  }
   function restoreMarks() {
     drawBoxes();
     if (selId != null) {
@@ -770,19 +779,32 @@
     els.save.textContent = b ? (label || '인쇄 중…') : '이미지로 인쇄하기';
     syncUI();
   }
-  function doSave() {
+  async function doSave(split) {
     if (!state.loaded || state.busy) return;
-    setBusy(true);
-    ready().then(function () { return capture(false); }).then(function (dataUrl) {
-      var a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = safeName(els.fname.value) + (state.fmt === 'jpg' ? '.jpg' : '.png');
-      document.body.appendChild(a); a.click(); a.remove();
-      toast('이미지를 저장했습니다.' + afterSaveNote(), unresolved().length ? 5200 : 2400);
-    }).catch(function (err) {
-      console.error(err);
-      toast(err.message || '이미지를 만들지 못했습니다. 자동 분할을 사용해 보세요.', 4200);
-    }).then(function () { setBusy(false); });
+    setBusy(true, split ? '분할 중…' : '인쇄 중…');
+    try {
+      const file = await LogExport.run({
+        split, scale: state.scale, limit: Number($('pageLimit').value), zip: true
+      }, prepareFile);
+      if (!file) return toast('이미지 저장을 취소했습니다.');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file.blob);
+      a.download = file.name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      const message = file.count ? file.count + '장을 ZIP으로 저장했습니다.' : '이미지를 저장했습니다.';
+      toast(message + afterSaveNote(), unresolved().length ? 5200 : 3000);
+    } catch (err) {
+      toast(err.message || '이미지를 만들지 못했습니다. 배율을 낮춰 보세요.', 4200);
+    } finally {
+      setBusy(false);
+      // The original button was disabled when the native dialog closed.
+      const trigger = split ? $('splitZip') : els.save;
+      if (trigger.isConnected && !trigger.disabled && document.activeElement === document.body)
+        trigger.focus({ preventScroll: true });
+    }
   }
   function doCopy() {
     if (!state.loaded || state.busy) return;
@@ -934,7 +956,8 @@
   }
   els.expandAll.addEventListener('click', function () { setAllFolds(true); });
   els.collapseAll.addEventListener('click', function () { setAllFolds(false); });
-  els.save.addEventListener('click', doSave);
+  els.save.addEventListener('click', () => doSave(false));
+  $('splitZip').addEventListener('click', () => doSave(true));
   els.copyImg.addEventListener('click', doCopy);
   els.apply.addEventListener('click', function () { renderNow(); });
 

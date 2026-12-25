@@ -1,0 +1,50 @@
+dialog.log-export {
+  width: min(390px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  margin: auto;
+  padding: clamp(16px, 5vw, 24px);
+  background: var(--paper-2, #f7f6fa);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 16px 60px #15132930;
+  font: 14px/1.55 var(--sans);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+dialog.log-export::backdrop { background: #19152670; }
+dialog.log-export h2 { margin: 0; font: 700 18px/1.45 var(--sans); }
+dialog.log-export p { margin: 7px 0 16px; color: var(--muted); }
+dialog.log-export button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 9px;
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: var(--paper);
+  color: inherit;
+  border: 1px solid var(--line);
+  font: 700 14px/1.5 var(--sans);
+  text-align: center;
+  white-space: normal;
+}
+dialog.log-export button span {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+dialog.log-export button:is([data-choice=split],[data-choice=fit]) { text-align: left; }
+dialog.log-export button[data-choice=split]:enabled {
+  background: var(--btn-ink, #544e8a);
+  color: var(--btn-ink-text, white);
+  border-color: transparent;
+}
+dialog.log-export button:is(:focus-visible,:hover):enabled {
+  outline: 2px solid var(--green, #655da3);
+  outline-offset: 2px;
+}
+dialog.log-export button:disabled { opacity: .68; cursor: default; }

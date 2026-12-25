@@ -145,7 +145,7 @@ window.LogImage = (() => {
   }
   // html-to-image fixes computed block heights and omits empty images. Measure
   // its actual foreignObject, isolated from editor CSS and with scripts disabled.
-  async function exportRanges(body, w, h, limit, cap) {
+  async function exportRanges(body, w, h, limit, cap, wait) {
     if (h <= limit) return [{ y: 0, h }];
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-same-origin');
@@ -160,7 +160,7 @@ window.LogImage = (() => {
     frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"><body style="margin:0">`;
     document.body.appendChild(frame);
     try {
-      await ready;
+      await wait(ready);
       const d = frame.contentDocument;
       const svg = new DOMParser().parseFromString(
         '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '">' + body,
@@ -170,9 +170,9 @@ window.LogImage = (() => {
         throw Error('저장 이미지의 분할 위치를 읽지 못했어요.');
       const copy = d.importNode(svg, true);
       d.body.append(copy);
-      await Promise.all([...copy.querySelectorAll('img')].map((im) => im.decode().catch(() => {})));
+      await wait(Promise.all([...copy.querySelectorAll('img')].map((im) => im.decode().catch(() => {}))));
       copy.getBoundingClientRect();
-      await d.fonts.ready;
+      await wait(d.fonts.ready);
       return ranges(copy, h, limit, cap);
     } finally {
       frame.remove();
@@ -244,11 +244,40 @@ window.LogImage = (() => {
     }
     return pages;
   }
+  // Apply the hints to the serialized snapshot, including 06's iframe path.
+  // WebKit can discard a decoded photo before a later page is drawn. Request
+  // synchronous painting in the actual page, without editing the live preview.
+  function syncPhotos(body) {
+    return body.replace(/<img(?=[\s/>])(?:[^">]|"[^"]*")*>/g, tag =>
+      '<img loading="eager" decoding="sync"' + tag.slice(4).replace(/\s(?:loading|decoding)="[^"]*"/g, ''));
+  }
+  // Backgrounds don't have an HTML decoding hint. Let the same SVG paint
+  // them synchronously before the foreignObject. The filter discards all
+  // sample pixels, including over transparent margins. Use a fresh filter
+  // per export so a cached transparent layer cannot skip the next decode.
+  let photoRun = 0;
+  function backgroundLayer(body, width) {
+    const urls = new Set();
+    const photo = /url\(\s*(?:&quot;|["'])?(data:image\/[\w.+-]+;base64,[a-z0-9+/=]+)/gi;
+    for (const match of body.matchAll(photo)) urls.add(match[1]);
+    if (!urls.size) return '';
+    let id;
+    do { id = 'log-photo-' + ++photoRun; } while (body.includes(id));
+    const images = [...urls].map((src, i) =>
+      '<image width="1" height="1" x="' + (i % width) +
+      '" preserveAspectRatio="none" decoding="sync" href="' + src + '"/>',
+    ).join('');
+    return '<defs><filter id="' + id + '" color-interpolation-filters="sRGB">' +
+      '<feComponentTransfer><feFuncA type="linear" slope="0"/></feComponentTransfer>' +
+      '</filter></defs><g filter="url(#' + id + ')">' + images + '</g>';
+  }
   async function capture(node, opt = {}) {
+    const job = opt.job, wait = job?.wait || ((task) => task);
     let fontEmbedCSS;
     try {
-      fontEmbedCSS = await fonts(node);
+      fontEmbedCSS = await wait(fonts(node));
     } catch {
+      job?.signal.throwIfAborted();
       throw Error('웹폰트를 이미지에 포함하지 못했어요. 글꼴 연결을 확인하고 다시 시도하세요.');
     }
     const size = () => [
@@ -257,42 +286,63 @@ window.LogImage = (() => {
     ];
     const [w, h] = size();
     if (!w || !h) throw Error('이미지로 만들 내용이 없어요.');
-    const split = opt.limit != null;
-    const requested = opt.scale || (split ? 2 : h > 5000 ? 1 : h > 2400 ? 1.5 : 2);
-    const ratio = opt.fit && !split ? fitScale(w, h, requested, opt) : requested;
     const { side, area } = limits(opt);
+    const requested = opt.scale || (opt.limit != null ? 2 : h > 5000 ? 1 : h > 2400 ? 1.5 : 2);
+    const fitted = fitScale(w, h, requested, opt);
+    if (job && !job.split && fitted < requested) {
+      const splitWidth = pixels(w * job.scale);
+      await job.choose({
+        width: pixels(w * requested), height: pixels(h * requested),
+        fitWidth: pixels(w * fitted), fitHeight: pixels(h * fitted),
+        canSplit: splitWidth <= side && Math.min(side, Math.floor(area / splitWidth)) >= 64 * job.scale,
+      });
+      if (!node.isConnected || size().join() !== [w, h].join())
+        throw Error('원고 크기가 바뀌었어요. 다시 시도하세요.');
+    }
+    // Interactive exports keep the selected split settings. Other clients
+    // (quote cards and clipboard) retain their own scale and fit policy.
+    const split = job ? job.split : opt.limit != null;
+    const ratio = split ? (job?.scale ?? requested) : (job || opt.fit ? fitted : requested);
     const pixelWidth = pixels(w * ratio);
     const maxRows = Math.min(side, Math.floor(area / pixelWidth));
     const cap = Math.floor((maxRows + 1e-7) / ratio);
-    if (pixelWidth > side || (split ? cap < 64 : pixels(h * ratio) > maxRows))
+    if (split && (pixelWidth > side || cap < 64))
+      throw Error('너비가 너무 커서 세로로 나눌 수 없어요. 원고의 너비나 배율을 줄여 주세요.');
+    if (!split && (pixelWidth > side || pixels(h * ratio) > maxRows))
       throw Error('한 장으로 저장하기에는 너무 길어요. 자동 분할을 사용해 주세요.');
     const jpg = opt.format === 'jpg';
-    const uri = await htmlToImage.toSvg(node, {
+    const uri = await wait(htmlToImage.toSvg(node, {
       width: w,
       height: h,
       fontEmbedCSS,
       style: { margin: '0' },
       imagePlaceholder: opt.placeholder,
-      fetchRequestInit: { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' },
+      fetchRequestInit: { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: job?.signal },
       filter: (n) =>
         !(n.localName === 'img' && !n.getAttribute('src')?.trim()) &&
         !['script', 'link', 'style'].includes(n.localName),
-    });
+    }));
     if (!node.isConnected || size().join() !== [w, h].join())
       throw Error('저장 중 화면 크기가 바뀌었어요. 다시 시도하세요.');
     const xml = decodeURIComponent(uri.slice(uri.indexOf(',') + 1));
-    const body = xml
+    const body = syncPhotos(xml
       .slice(xml.indexOf('<foreignObject'))
       .replace(/^<foreignObject[^>]*>/, (tag) =>
         tag.replace('width="100%"', 'width="' + w + '"').replace('height="100%"', 'height="' + h + '"'),
-      );
+      ));
     if (!body.startsWith('<foreignObject') || !body.endsWith('</svg>'))
       throw Error('이미지 배치를 읽지 못했어요.');
     const slices = split
-      ? await exportRanges(body, w, h, Math.min(cap, opt.limit || cap), cap)
+      ? await exportRanges(body, w, h, Math.min(cap, (job?.limit ?? opt.limit) || cap), cap, wait)
       : [{ y: 0, h }];
+    const layer = backgroundLayer(body, w);
     const results = [];
     for (const { y, h: height } of slices) {
+      if (job && split) {
+        job.status((results.length + 1) + ' / ' + slices.length + '장 만드는 중…');
+        // Give touch, keyboard and cancel events a turn between large pages.
+        await wait(new Promise((resume) => setTimeout(resume, 0)));
+      }
       const canvas = document.createElement('canvas');
       const im = new Image();
       try {
@@ -312,14 +362,15 @@ window.LogImage = (() => {
           ' ' +
           height +
           '">' +
+          (layer ? '<g transform="translate(0 ' + y + ')">' + layer + '</g>' : '') +
           body;
         im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
-        await im.decode();
+        await wait(im.decode());
         // First paint can schedule embedded font decoding even after SVG decode().
         // Warm the image before reading the final pixels on a cold browser profile.
         if (fontEmbedCSS) {
           ctx.drawImage(im, 0, 0, 1, 1);
-          await new Promise((resolve) => setTimeout(resolve, 120));
+          await wait(new Promise((resolve) => setTimeout(resolve, 120)));
           ctx.clearRect(0, 0, 1, 1);
         }
         if (jpg) {
@@ -331,7 +382,7 @@ window.LogImage = (() => {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
-        const blob = await new Promise((r) => canvas.toBlob(r, jpg ? 'image/jpeg' : 'image/png', 0.92));
+        const blob = await wait(new Promise((r) => canvas.toBlob(r, jpg ? 'image/jpeg' : 'image/png', 0.92)));
         if (!blob || !blob.size) throw Error('이미지 저장에 실패했어요. 배율을 낮춰 주세요.');
         results.push({ blob, width: canvas.width, height: canvas.height, missingImages: 0 });
       } finally {
@@ -342,6 +393,7 @@ window.LogImage = (() => {
     return results;
   }
   async function fromHTML(html, width, bg, options = {}) {
+    const wait = options.job?.wait || ((task) => task);
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-30000px;top:0;pointer-events:none;width:' + width + 'px';
     host.setAttribute('aria-hidden', 'true');
@@ -377,13 +429,17 @@ window.LogImage = (() => {
     let missing = 0;
     for (const img of content.querySelectorAll('img')) {
       img.removeAttribute('srcset');
-      img.removeAttribute('loading');
+      // Keep these hints in the SVG copy. In WebKit the outer SVG can finish
+      // decoding before a large embedded photo is painted on its first page.
+      img.setAttribute('loading', 'eager');
+      img.setAttribute('decoding', 'sync');
       const src = img.getAttribute('src')?.trim();
       if (!src) continue;
       if (!/^data:/i.test(src))
         try {
-          img.src = await options.embed(src);
+          img.src = await wait(options.embed(src));
         } catch {
+          options.job?.signal.throwIfAborted();
           img.removeAttribute('src');
           missing++;
         }
@@ -392,7 +448,7 @@ window.LogImage = (() => {
     box.append(content);
     document.body.append(host);
     try {
-      await Promise.all(
+      await wait(Promise.all(
         [...box.querySelectorAll('img[src]')].map(async (im) => {
           if (!im.getAttribute('src').trim()) return;
           try {
@@ -402,7 +458,7 @@ window.LogImage = (() => {
             im.removeAttribute('src');
           }
         }),
-      );
+      ));
       const pages = await capture(box, { ...options, bg });
       pages[0].missingImages = missing;
       return pages;
