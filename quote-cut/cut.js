@@ -882,16 +882,20 @@ window.LogCut = (() => {
   }
   function openQuoteCutStudio(prefill) {
     if (activeCut) activeCut.close();
-    var modal = document.createElement('dialog');
+    // The standalone editor lives in the page. Only the preset editor needs a modal.
+    var mount = prefill?.mount;
+    var modal = document.createElement(mount ? 'section' : 'dialog');
     modal.id = 'lf-quote-studio';
     modal.addEventListener('input', (e) => e.stopPropagation());
     modal.addEventListener('change', (e) => e.stopPropagation());
     modal.addEventListener('click', (e) => e.stopPropagation());
-    modal.setAttribute('role', 'dialog');
-    modal.setAttribute('aria-modal', 'true');
-    modal.setAttribute('aria-labelledby', 'lf-qc-title');
+    if (!mount) {
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+    }
+    modal.setAttribute('aria-labelledby', mount ? 'qc-title' : 'lf-qc-title');
     modal.innerHTML = quoteStudioMarkup();
-    document.body.appendChild(modal);
+    (mount || document.body).appendChild(modal);
     function el(id) {
       return mediaEl('qc-' + id);
     }
@@ -1040,7 +1044,7 @@ window.LogCut = (() => {
       clearTimeout(timer);
       observer.disconnect();
       if (activeCut === state) activeCut = null;
-      modal.close();
+      if (!mount) modal.close();
       modal.remove();
       if (data.onClose) data.onClose();
     }
@@ -1401,11 +1405,11 @@ window.LogCut = (() => {
         }
       };
     }
-    modal.showModal();
+    if (!mount) modal.showModal();
     observer.observe(stage);
     observer.observe(box);
     select('ticket');
-    if (!data.quote) el('quote').focus({ preventScroll: true });
+    if (!mount && !data.quote) el('quote').focus({ preventScroll: true });
   }
   async function snapshotLogHtmlToPng(html, width, bg, extraCss) {
     return (

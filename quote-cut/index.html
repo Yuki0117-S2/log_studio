@@ -1,59 +1,70 @@
 <!doctype html>
 <html lang="ko">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content" />
-    <title>명대사 컷 · Log Studio</title>
-      <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Serif+KR:wght@400;600;700;900&family=Nanum+Pen+Script&family=Gaegu:wght@400;700&family=Jua&family=Nanum+Gothic+Coding:wght@400;700&family=Black+Han+Sans&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f2efe8">
+  <title>명대사 컷 · Log Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%235146a0'/%3E%3Cpath fill='white' d='M7 9h8v8l-5 7H7l4-7H7zm11 0h8v8l-5 7h-3l4-7h-4z'/%3E%3C/svg%3E">
+  <script>
+    try {
+      const theme = localStorage.getItem('logstudio.quote.screen');
+      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+    } catch {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="editor.css?v=1">
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Serif+KR:wght@400;600;700;900&family=Nanum+Pen+Script&family=Gaegu:wght@400;700&family=Jua&family=Nanum+Gothic+Coding:wght@400;700&family=Black+Han+Sans&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-    <link rel="stylesheet" href="cut.css" />
-    <style>
-      body {
-        background: #f3f1ec;
-        font: 16px/1.7 system-ui;
-        color: #28231f;
-        margin: 0;
-      }
-      main {
-        padding: 8vw;
-        max-width: 680px;
-        margin: auto;
-      }
-      a {
-        color: #744735;
-      }
-      button {
-        padding: 13px 22px;
-        background: #24211b;
-        color: white;
-        border-radius: 9px;
-        border: 0;
-        font: inherit;
-        cursor: pointer;
-      }
-      small {
-        letter-spacing: 0.12em;
-      }
-      h1 {
-        margin-bottom: 4px;
-      }
-    </style>
-  </head>
-  <body>
-    <main>
-      <a href="../">← Log Studio</a>
-      <h1>명대사 컷</h1>
-      <small>10　 /　 QUOTE CUT</small>
-      <p>
-        대사와 사진을 골라 작은 티켓이나 한 면의 화보로 만들어 보세요. 디자인 JSON에는 사진과 대사가
-        포함되지 않습니다.
-      </p>
-      <button onclick="LogCut.open()">새 컷 만들기</button>
-    </main>
-    <script src="../html-to-image/vendor/html-to-image.js"></script><script src="../html-to-image/capture.js"></script>
-    <script src="cut.js"></script>
-    <script>
-      LogCut.open();
-    </script>
-  </body>
+</head>
+<body>
+  <header class="mast">
+    <a class="brand" href="../" aria-label="Log Studio 메인으로">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+      LOG STUDIO
+    </a>
+    <div class="tool-name"><span>10</span><h1 id="qc-title">명대사 컷</h1></div>
+    <button id="qc-theme" type="button" aria-label="화면 밝기 변경">
+      <svg class="icon moon" viewBox="0 0 24 24"><path d="M20.6 14A9 9 0 0 1 10 3.4 9 9 0 1 0 20.6 14Z"/></svg>
+      <svg class="icon sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+      <span></span>
+    </button>
+  </header>
+  <main id="editor"><noscript>편집기를 열려면 브라우저에서 JavaScript를 허용해 주세요.</noscript></main>
+
+  <template id="preview">
+    <section class="board" aria-label="미리보기">
+      <div class="board-head">
+        <strong><svg class="icon" viewBox="0 0 24 24"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>미리보기</strong>
+        <span id="qc-format"></span>
+      </div>
+      <div class="proof"><i></i><i></i><i></i><i></i></div>
+    </section>
+  </template>
+  <template id="sections">
+    <div class="collection">
+      <h2>템플릿</h2>
+    </div>
+    <div class="tabs" role="tablist" aria-label="명대사 컷 편집">
+      <button type="button" role="tab" data-tab="words"><svg viewBox="0 0 24 24" class="icon"><path d="M4 5h6v8l-4 5H3l3-6H4zm11 0h6v8l-4 5h-3l3-6h-2z"/></svg>대사</button>
+      <button type="button" role="tab" data-tab="photo"><svg viewBox="0 0 24 24" class="icon"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.2" cy="8.2" r="1.7"/><path d="m4 18 5-5 3 3 5-6 4 5"/></svg>사진</button>
+      <button type="button" role="tab" data-tab="decor"><svg viewBox="0 0 24 24" class="icon"><path d="M5 9h1.2C9.5 9 9 6.7 9 5a3 3 0 1 1 6 0c0 1.7-.5 4 2.8 4H19a2 2 0 0 1 2 2v5H3v-5a2 2 0 0 1 2-2Zm0 11h14"/></svg>꾸미기</button>
+      <button type="button" role="tab" data-tab="design"><svg viewBox="0 0 24 24" class="icon"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>디자인</button>
+    </div>
+    <div id="pane-words" role="tabpanel"></div>
+    <div id="pane-photo" role="tabpanel" hidden>
+      <p id="no-photo" hidden>엽서는 사진 없이 글과 도장으로 꾸미는 양식이에요.</p>
+    </div>
+    <div id="pane-decor" role="tabpanel" hidden></div>
+    <div id="pane-design" role="tabpanel" hidden>
+      <h2>디자인 공유</h2>
+      <p>디자인 JSON에는 사진과 대사가 포함되지 않아요.</p>
+    </div>
+  </template>
+  <script src="../html-to-image/vendor/html-to-image.js"></script>
+  <script src="../html-to-image/capture.js?v=67"></script>
+  <script src="cut.js?v=10-1"></script>
+  <script src="editor.js?v=1"></script>
+</body>
 </html>
