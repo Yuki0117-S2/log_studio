@@ -2206,7 +2206,7 @@
     bookEntry.hidden = !isTemplateId("book");
     if (bookEntry.hidden) bookEntry.style.display = "none";
   }
-  var templateTotal = $$("[data-start-template]").filter(function (entry) { return !entry.hidden; }).length;
+  var templateTotal = $$("[data-start-template], .entry-card-link").filter(function (entry) { return !entry.hidden; }).length;
   $("#templateCount").textContent = String(templateTotal).padStart(2, "0") + " TEMPLATES";
 
   function clone(value) {
@@ -10330,6 +10330,11 @@
       setPanelCollapsed(panel === "layers" ? "editor" : "layers", true, false);
     }
     setPanelCollapsed(panel, !collapsed, true);
+    if (!panelMedia.matches) {
+      // A panel hidden at the last resize still has its previous base width.
+      if (collapsed) measurePanelBase();
+      applyPanelZoom();
+    }
   }
   $("#toggleLayersBtn").addEventListener("click", function () { togglePanel("layers"); });
   $("#toggleInspectorBtn").addEventListener("click", function () { togglePanel("editor"); });
@@ -16586,9 +16591,23 @@
     var body = document.body;
     var style = document.documentElement.style;
     var active = panelsSideBySide() && (panelZoom.layers !== 1 || panelZoom.editor !== 1);
+    // Limit only the displayed sizes. Keep the saved zoom for wider windows.
+    var widths = {
+      layers: body.classList.contains("layers-collapsed") ? 0 : Math.round(panelBase.layers * panelZoom.layers),
+      editor: body.classList.contains("editor-collapsed") ? 0 : Math.round(panelBase.editor * panelZoom.editor)
+    };
+    var room = active ? Math.max(0, $(".workspace").clientWidth - 390) : 0;
+    if (active && widths.layers + widths.editor > room) {
+      // Share space at equal zoom, giving unused space to the other panel.
+      var share = Math.round(room * panelBase.layers / (panelBase.layers + panelBase.editor));
+      widths.layers = clamp(share, room - widths.editor, widths.layers);
+      widths.editor = room - widths.layers;
+    }
     ["layers", "editor"].forEach(function (panel) {
-      style.setProperty("--panel-" + panel + "-w", Math.round(panelBase[panel] * panelZoom[panel]) + "px");
-      style.setProperty("--panel-" + panel + "-zoom", String(panelZoom[panel]));
+      var width = widths[panel];
+      var zoom = width && width < Math.round(panelBase[panel] * panelZoom[panel]) ? width / panelBase[panel] : panelZoom[panel];
+      style.setProperty("--panel-" + panel + "-w", width + "px");
+      style.setProperty("--panel-" + panel + "-zoom", String(zoom));
     });
     body.classList.toggle("panel-sized", active);
     positionPanelSplitters();
@@ -16619,13 +16638,15 @@
     measurePanelBase();
     var splitter = panelSplitters[panel];
     var startX = event.clientX;
-    var startWidth = panelBase[panel] * panelZoom[panel];
+    var startWidth = panelElement(panel).getBoundingClientRect().width;
+    var preferred = panelZoom[panel];
     var limit = maxPanelZoom(panel);
     splitter.setPointerCapture(event.pointerId);
     document.body.classList.add("panel-resizing");
     function move(moveEvent) {
       var delta = (moveEvent.clientX - startX) * (panel === "layers" ? 1 : -1);
-      panelZoom[panel] = Math.round(clamp((startWidth + delta) / panelBase[panel], 1, limit) * 100) / 100;
+      panelZoom[panel] = delta >= 0 && preferred > limit ? preferred
+        : Math.round(clamp((startWidth + delta) / panelBase[panel], 1, limit) * 100) / 100;
       applyPanelZoom();
     }
     function end() {
