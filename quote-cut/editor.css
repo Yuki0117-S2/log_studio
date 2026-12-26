@@ -152,7 +152,10 @@ textarea { resize:vertical; min-height:66px }
 :is(input,textarea)::placeholder { color:var(--quiet); font-size:14px; opacity:.88 }
 :is(input:not([type]),input[type=url],textarea):focus { outline:0; border-color:var(--accent); box-shadow:0 0 0 2px var(--tint) }
 .qc-pair { display:grid; grid-template-columns: .9fr 1.1fr; gap:12px }
+#qc-draft { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--muted); font-size:13px; word-break:keep-all }
+#qc-draft button { flex:none; font-size:13px; padding:6px 10px }
 .qc-panel footer {
+  position:relative;
   border-top:1px solid var(--line); padding:18px var(--gutter) calc(18px + var(--safe)); background:var(--paper)
 }
 #lf-qc-export-btn {
@@ -160,7 +163,7 @@ textarea { resize:vertical; min-height:66px }
   background:var(--button); color:var(--inverse); min-height:49px; font-size:15px; font-weight:650;
 }
 #lf-qc-toast {
-  position:absolute; bottom:calc(94px + var(--safe)); left:50%; transform:translateX(-50%);
+  position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%);
   width:max-content; max-width:90%; padding:11px 18px; border-radius:6px; background:var(--button);
   color:var(--inverse); z-index:9; pointer-events:none; text-align:center; overflow-wrap:anywhere;
 }
@@ -236,7 +239,7 @@ input[type=range] { width:100%; height:32px; cursor:pointer }
   #lf-qc-variant-row { margin-top:11px }
   .qc-panel footer { padding-block:11px calc(11px + var(--safe)) }
   #lf-qc-export-btn { min-height:46px }
-  #lf-qc-toast { bottom:calc(78px + var(--safe)); font-size:13px }
+  #lf-qc-toast { font-size:13px }
   [role=tabpanel] { padding-block:17px 22px; gap:14px }
   #lf-qc-quote { height:86px }
   #lf-qc-subquote { height:68px }
@@ -273,7 +276,8 @@ input[type=range] { width:100%; height:32px; cursor:pointer }
   .tabs .icon { width:16px; height:16px }
 }
 @media(max-width:354px) {
-  #lf-qc-styles>button,.qc-stamp-btn small { font-size:11px; letter-spacing:-.065em }
+  #lf-qc-styles>button { font-size:11px; letter-spacing:normal }
+  .qc-stamp-btn small { font-size:11px; letter-spacing:-.065em }
   .qc-pair { grid-template-columns:1fr }
   #lf-qc-json-bar button { font-size:12px; padding-inline:6px }
   .qc-opt-row { grid-template-columns:72px minmax(0,1fr); gap:5px; font-size:13px }

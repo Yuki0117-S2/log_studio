@@ -5,7 +5,7 @@ window.LogCut = (() => {
     mediaEl = (id) => document.getElementById('lf-' + id);
   const uiState = { customQuoteCutTemplates: [] },
     storageKey = 'logstudio.quote.templates.1';
-  let theme = {};
+  let theme = {}, savedDesigns;
   function getColorTheme() {
     return theme;
   }
@@ -16,17 +16,27 @@ window.LogCut = (() => {
   }
   function readDesigns() {
     try {
-      return normalizeQuoteCuts(JSON.parse(localStorage.getItem(storageKey)));
+      savedDesigns = localStorage.getItem(storageKey);
+      return normalizeQuoteCuts(JSON.parse(savedDesigns));
     } catch {
       return [];
     }
   }
-  function scheduleSettingsSave() {
+  function saveDesigns(list) {
+    // 07 and 10 share the same library. An older tab must not replace a newer list.
     try {
-      localStorage.setItem(storageKey, JSON.stringify(uiState.customQuoteCutTemplates));
+      if (localStorage.getItem(storageKey) !== savedDesigns) {
+        alert('다른 창에서 디자인 목록이 바뀌었어요. 명대사 컷을 다시 열고 시도해 주세요.');
+        return false;
+      }
+      const next = JSON.stringify(list);
+      localStorage.setItem(storageKey, next);
+      savedDesigns = next;
     } catch {
       alert('디자인 저장 공간이 부족합니다. JSON 파일을 저장해 주세요.');
     }
+    uiState.customQuoteCutTemplates = list;
+    return true;
   }
   function triggerBlobDownload(blob, name) {
     let a = document.createElement('a');
@@ -121,6 +131,21 @@ window.LogCut = (() => {
       i.onerror = () => no(Error('이미지 변환 실패 · 외부 이미지는 파일로 등록해 주세요.'));
       i.src = src;
     });
+  }
+  async function readCutImageFile(file, label) {
+    // Validate the same data URL used by the preview and export before replacing a good image.
+    try {
+      const src = safeCutImage(await readFileAsDataUri(file));
+      if (src) {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        if (image.naturalWidth && image.naturalHeight) return src;
+      }
+    } catch {
+      // Reading and decoding failures both need a file-specific message.
+    }
+    throw Error(label + ' 파일을 읽을 수 없어요. PNG, JPG, WebP 또는 GIF 이미지를 선택해 주세요.');
   }
   var QUOTE_CUT_EXPORT_KIND = 'log-folio-quote-cut',
     CUSTOM_QUOTE_CUT_LIMIT = 12;
@@ -595,6 +620,31 @@ window.LogCut = (() => {
     }
     return extra;
   }
+  // A v1 design stores photo settings as a CSS suffix, without a separate
+  // layout field. Match our own markup even after an import changed the ID.
+  const knownLayouts = new Map();
+  function importedLayout(tpl) {
+    if (!knownLayouts.size) {
+      for (const id of Object.keys(cutStyles)) {
+        for (const alt of [false, true]) knownLayouts.set(builtInQuoteCut(id, alt).html, id);
+      }
+    }
+    return knownLayouts.get(tpl.html);
+  }
+  function importedArt(tpl, layout) {
+    if (!layout || layout === 'letterpress') return null;
+    for (const bg of ['black', 'card', 'glow']) {
+      for (const fx of [false, true]) {
+        const suffix = quoteCutArtCss(layout, bg, fx);
+        if (tpl.css.endsWith(suffix)) return { bg, fx, css: tpl.css.slice(0, -suffix.length) };
+      }
+    }
+    return null;
+  }
+  // Only covers and postcards switch between light and dark palettes.
+  function logPaletteKey(state, id) {
+    return (id === 'cover' || id === 'letterpress') && state.variants[id] ? 'logAlt' : 'log';
+  }
   function exportQuoteCutJson(styleId, includeArtOpts) {
     var tpl = uiState.customQuoteCutTemplates.find(function (t) {
       return t.id === styleId;
@@ -603,18 +653,22 @@ window.LogCut = (() => {
     var baseTpl = tpl
       ? JSON.parse(JSON.stringify(tpl))
       : builtInQuoteCut(styleId, activeCut && activeCut.variants[styleId]);
-    if (activeCut && activeCut.id === styleId && activeCut.activeColors) {
+    const edits = activeCut?.palettes.get(styleId);
+    if (edits) {
+      const log = edits[logPaletteKey(activeCut, styleId)];
       var colors = baseTpl.colors;
       ['bg', 'text', 'accent', 'muted'].forEach(function (k) {
-        if (activeCut.activeColors[k]) colors[k] = activeCut.activeColors[k];
+        colors[k] = log?.[k] || edits[k] || colors[k];
       });
-      if (activeCut.colorTouched) {
+      if (edits.touched || log?.touched) {
         colors.surface = cutMixHex(colors.bg, colors.text, 0.06);
         colors.border = cutMixHex(colors.bg, colors.text, 0.24);
       }
     }
-    if (includeArtOpts && !tpl && activeCut && activeCut.id === styleId) {
-      baseTpl.css += quoteCutArtCss(styleId, activeCut.artBg, activeCut.artFx);
+    if (includeArtOpts && activeCut) {
+      const art = tpl ? activeCut.importedOptions.get(styleId) : activeCut.defaultArt;
+      if (art) baseTpl.css = (art.css ?? baseTpl.css) +
+        quoteCutArtCss(tpl ? importedLayout(tpl) : styleId, art.bg, art.fx);
     }
     return baseTpl;
   }
@@ -719,15 +773,46 @@ window.LogCut = (() => {
     return Array.from(map.values());
   }
   function importQuoteCutJson(rawText) {
-    var tpl = normalizeQuoteCut(JSON.parse(rawText)),
-      list = uiState.customQuoteCutTemplates;
-    var i = list.findIndex(function (t) {
-      return t.id === tpl.id;
+    const tpl = normalizeQuoteCut(JSON.parse(rawText));
+    const list = uiState.customQuoteCutTemplates;
+    // Compare the sanitized fields, ignoring only the ID/name suffix we assign
+    // to a copy. This also works after a previous copy was deleted.
+    const copyName = n => {
+      const tail = ' (' + n + ')';
+      return tpl.name.slice(0, 60 - tail.length).trimEnd() + tail;
+    };
+    const same = list.find(t => {
+      const n = t.name.match(/ \((\d+)\)$/)?.[1];
+      if (t.name !== tpl.name && !(n && copyName(n) === t.name)) return false;
+      return t.width === tpl.width && t.stageBg === tpl.stageBg && t.html === tpl.html &&
+        t.css === tpl.css && JSON.stringify(t.colors) === JSON.stringify(tpl.colors);
     });
-    if (i < 0 && list.length >= CUSTOM_QUOTE_CUT_LIMIT)
-      throw Error('디자인은 12개까지 저장할 수 있습니다.');
-    list[i < 0 ? list.length : i] = tpl;
-    scheduleSettingsSave();
+    if (same) {
+      // An explicit re-import may target an edited draft in a different tab
+      // of this editor. Never discard its colors or effects silently.
+      const current = exportQuoteCutJson(same.id, true);
+      if (current.css !== same.css || JSON.stringify(current.colors) !== JSON.stringify(same.colors)) {
+        if (!window.confirm('“' + same.name + '”에 편집 중인 설정이 있어요. 이 디자인의 색상과 사진 효과를 가져온 파일대로 되돌릴까요?'))
+          return null;
+        activeCut.palettes.delete(same.id);
+        activeCut.importedOptions.delete(same.id);
+      }
+      activeCut?.select(same.id);
+      return same;
+    }
+    if (list.length >= CUSTOM_QUOTE_CUT_LIMIT)
+      throw Error('디자인은 12개까지 저장할 수 있어요. 기존 디자인은 그대로 두었어요.');
+    const baseId = tpl.id;
+    for (let n = 2; list.some(t => t.id === tpl.id); n++) {
+      const tail = '-' + n;
+      tpl.id = baseId.slice(0, 90 - tail.length) + tail;
+    }
+    if (list.some(t => t.name === tpl.name)) {
+      let n = 2;
+      while (list.some(t => t.name === copyName(n))) n++;
+      tpl.name = copyName(n);
+    }
+    if (!saveDesigns([...list, tpl])) return null;
     if (activeCut) activeCut.select(tpl.id);
     return tpl;
   }
@@ -736,6 +821,11 @@ window.LogCut = (() => {
     values.imageUrl = safeCutImage(data.imageUrl);
     values.image = !!values.imageUrl;
     var html = tpl.html;
+    if (!data.number) {
+      html = html.replace(/ · \{\{number\}\}/g, '')
+        .replace('<em>{{number}}</em>', '')
+        .replace('<span class="issue-tag">{{number}}</span>', '');
+    }
     for (var pass = 0; pass < 4; pass++) {
       html = html.replace(
         /\{\{([#^])(image|subQuote)\}\}([\s\S]*?)\{\{\/\2\}\}/g,
@@ -765,10 +855,10 @@ window.LogCut = (() => {
   function quoteCutCard(state, opts) {
     var forExport = !!(opts && opts.forExport);
     var isBuiltIn = Object.hasOwn(cutStyles, state.id);
-    var tpl = exportQuoteCutJson(state.id),
+    var tpl = exportQuoteCutJson(state.id, true),
       meta = String(mediaEl('qc-meta').value || '').trim(),
       parts = meta ? meta.split(/\s*·\s*/).filter(Boolean) : [];
-    var number = parts[0] || 'NO.01',
+    var number = parts[0] || '',
       date = parts.length > 1 ? parts.slice(1).join(' · ') : '';
     var mhEl = mediaEl('qc-masthead'),
       masthead = (mhEl && mhEl.value.trim()) || defaultCoverMasthead();
@@ -792,14 +882,14 @@ window.LogCut = (() => {
       imagePos: mediaEl('qc-img-x').value + '% ' + mediaEl('qc-img-y').value + '%',
       imageUrl: state.imageUrl,
     });
-    var css = (tpl.css + (isBuiltIn ? quoteCutArtCss(state.id, state.artBg, state.artFx) : '')).replace(
+    var css = tpl.css.replace(
       /\{\{(bg|surface|text|muted|accent|border|imagePos)\}\}/g,
       function (_, k) {
         return values[k];
       },
     );
     if (showPlaceholder) css += '\n.cut .main{opacity:.38;font-style:italic}';
-    if (masthead.length > 6 && state.id === 'cover')
+    if (masthead.length > 6 && state.layout === 'cover')
       css +=
         '\n.masthead{font-size:' +
         Math.max(26, Math.round(52 - (masthead.length - 6) * 2.8)) +
@@ -908,10 +998,10 @@ window.LogCut = (() => {
       id: 'ticket',
       variants: Object.create(null),
       imageUrl: initialImg,
-      artBg: 'black',
-      artFx: false,
-      activeColors: null,
-      colorTouched: false,
+      layout: 'ticket',
+      defaultArt: { bg: 'black', fx: false },
+      importedOptions: new Map(),
+      palettes: new Map(),
       stampId: 'none',
       stampPos: 'br',
       stampOpacity: 10,
@@ -929,6 +1019,7 @@ window.LogCut = (() => {
       loadId = 0,
       timer,
       rafId = 0;
+    const uploads = { photo: null, stamp: null };
     var observer = new ResizeObserver(fit);
     function scheduleRender() {
       if (rafId) return;
@@ -991,6 +1082,7 @@ window.LogCut = (() => {
             pair[1] +
             '</small>';
           b.onclick = function () {
+            uploads.stamp = null;
             state.stampId = pair[0];
             renderStampButtons();
             render();
@@ -1076,10 +1168,9 @@ window.LogCut = (() => {
         });
         pill(group, '×', null, function () {
           if (!window.confirm('“' + t.name + '” 디자인을 삭제할까요?')) return;
-          uiState.customQuoteCutTemplates = uiState.customQuoteCutTemplates.filter(function (v) {
-            return v.id !== t.id;
-          });
-          scheduleSettingsSave();
+          if (!saveDesigns(uiState.customQuoteCutTemplates.filter(v => v.id !== t.id))) return;
+          state.palettes.delete(t.id);
+          state.importedOptions.delete(t.id);
           select(id === t.id ? 'ticket' : id);
         }).setAttribute('aria-label', t.name + ' 삭제');
       });
@@ -1090,12 +1181,18 @@ window.LogCut = (() => {
         });
       });
       row.hidden = !row.childElementCount;
-      state.activeColors = null;
-      state.colorTouched = false;
       var curTpl = exportQuoteCutJson(id);
+      const builtin = Object.hasOwn(cutStyles, id);
+      state.layout = builtin ? id : importedLayout(curTpl);
+      if (!builtin && !state.importedOptions.has(id))
+        state.importedOptions.set(id, importedArt(curTpl, state.layout));
+      state.art = builtin ? state.defaultArt : state.importedOptions.get(id);
+      for (const key of ['art-bg', 'art-fx'])
+        el(key).closest('.qc-opt-row').hidden = !state.art;
+      syncQcArtOpts();
       syncColorInputsUi(curTpl.colors || {});
       el('masthead-wrap').hidden = id !== 'cover' && !/\{\{masthead\}\}/.test(curTpl.html || '');
-      el('image-section').hidden = id === 'letterpress';
+      el('image-section').hidden = state.layout === 'letterpress';
       renderStampButtons(curTpl);
       render();
     }
@@ -1130,35 +1227,41 @@ window.LogCut = (() => {
     });
     ['bg', 'text', 'accent', 'muted'].forEach(function (k) {
       el('col-' + k).oninput = function () {
-        if (!state.activeColors) state.activeColors = {};
-        state.activeColors[k] = cutHex6(this.value);
-        state.colorTouched = true;
+        // Retain just the edited swatches. Unedited colors follow the variant.
+        const edits = state.palettes.get(state.id) || {};
+        edits[k] = cutHex6(this.value);
+        // A new manual choice overrides this swatch in both variants.
+        delete edits.log?.[k];
+        delete edits.logAlt?.[k];
+        edits.touched = true;
+        state.palettes.set(state.id, edits);
         scheduleRender();
       };
     });
     el('col-log').onclick = function () {
       var logTheme = getColorTheme();
-      if (state.id === 'anime' || (state.id === 'cover' && !state.variants.cover)) {
-        var baseCols = exportQuoteCutJson(state.id).colors || {};
-        state.activeColors = Object.assign({}, baseCols, {
-          accent: cutHex6(logTheme.accent, baseCols.accent),
-        });
-        state.colorTouched = false;
+      const edits = state.palettes.get(state.id) || {};
+      const key = logPaletteKey(state, state.id);
+      const fullCover = state.id === 'cover'
+        ? !state.variants.cover
+        : state.layout === 'cover' && exportQuoteCutJson(state.id).html === builtInQuoteCut('cover', false).html;
+      if (state.id === 'anime' || fullCover) {
+        edits[key] = { accent: cutHex6(logTheme.accent, exportQuoteCutJson(state.id).colors.accent) };
       } else {
-        state.activeColors = {
+        edits[key] = {
           bg: cutHex6(logTheme.card, '#faf9f7'),
           text: cutHex6(logTheme.text, '#24211b'),
           accent: cutHex6(logTheme.accent, '#9b3830'),
           muted: cutHex6(logTheme.italic, '#726b5f'),
+          touched: true,
         };
-        state.colorTouched = true;
       }
-      syncColorInputsUi(state.activeColors);
+      state.palettes.set(state.id, edits);
+      syncColorInputsUi(exportQuoteCutJson(state.id).colors);
       render();
     };
     el('col-reset').onclick = function () {
-      state.activeColors = null;
-      state.colorTouched = false;
+      state.palettes.delete(state.id);
       syncColorInputsUi(exportQuoteCutJson(state.id).colors || {});
       render();
     };
@@ -1175,50 +1278,59 @@ window.LogCut = (() => {
     el('stamp-upload').onclick = function () {
       el('stamp-file').click();
     };
-    el('stamp-file').onchange = async function () {
-      var file = this.files[0];
-      this.value = '';
-      try {
-        if (file) {
-          var uri = await readFileAsDataUri(file);
-          if (activeCut === state) {
-            state.stampImage = uri;
-            state.stampId = 'custom';
-            renderStampButtons();
-            render();
-          }
+    function bindUpload(input, key, label, apply) {
+      input.onchange = async () => {
+        const file = input.files[0];
+        input.value = '';
+        if (!file) return;
+        // A pending URL must not replace the current photo during file validation.
+        if (key === 'photo' && checks.has(el('url')) && !el('url').hasAttribute('aria-invalid'))
+          syncImageAddress(state.imageUrl);
+        const task = readCutImageFile(file, label);
+        uploads[key] = task;
+        try {
+          const uri = await task;
+          if (activeCut === state && uploads[key] === task) apply(uri);
+        } catch (e) {
+          if (uploads[key] === task) fail(e);
+        } finally {
+          if (uploads[key] === task) uploads[key] = null;
         }
-      } catch (e) {
-        fail(e);
-      }
-    };
+      };
+    }
+    bindUpload(el('stamp-file'), 'stamp', '도장', (uri) => {
+      state.stampImage = uri;
+      state.stampId = 'custom';
+      renderStampButtons();
+      render();
+    });
     function syncQcArtOpts() {
+      if (!state.art) return;
       var bgWrap = el('art-bg'),
         fxWrap = el('art-fx');
       if (bgWrap)
         bgWrap.querySelectorAll('[data-art-bg]').forEach(function (b) {
-          b.setAttribute('aria-pressed', String(b.dataset.artBg === (state.artBg || 'black')));
+          b.setAttribute('aria-pressed', String(b.dataset.artBg === state.art.bg));
         });
       if (fxWrap)
         fxWrap.querySelectorAll('[data-art-fx]').forEach(function (b) {
-          b.setAttribute('aria-pressed', String((b.dataset.artFx === 'on') === !!state.artFx));
+          b.setAttribute('aria-pressed', String((b.dataset.artFx === 'on') === state.art.fx));
         });
     }
     el('art-bg').onclick = function (e) {
       var b = e.target.closest('[data-art-bg]');
-      if (!b) return;
-      state.artBg = b.dataset.artBg;
+      if (!b || !state.art) return;
+      state.art.bg = b.dataset.artBg;
       syncQcArtOpts();
       render();
     };
     el('art-fx').onclick = function (e) {
       var b = e.target.closest('[data-art-fx]');
-      if (!b) return;
-      state.artFx = b.dataset.artFx === 'on';
+      if (!b || !state.art) return;
+      state.art.fx = b.dataset.artFx === 'on';
       syncQcArtOpts();
       render();
     };
-    syncQcArtOpts();
     function syncQcPickerActive() {
       var grid = el('media-picker');
       if (!grid) return;
@@ -1237,12 +1349,15 @@ window.LogCut = (() => {
         tile.setAttribute('aria-pressed', String(matched));
       });
     }
-    function useImage(src, keepOpen, pickedKey) {
-      var url = safeCutImage(src);
-      if (src && !url) throw Error('지원하는 이미지 형식인지 확인해 주세요.');
+    function syncImageAddress(url) {
       resetCheck(el('url'));
       el('url').value = url.startsWith('https:') ? url : '';
       loadId++;
+    }
+    function useImage(src, keepOpen, pickedKey) {
+      var url = safeCutImage(src);
+      if (src && !url) throw Error('지원하는 이미지 형식인지 확인해 주세요.');
+      syncImageAddress(url);
       state.imageUrl = url;
       state.selectedPickerKey = pickedKey || '';
       if (!keepOpen) {
@@ -1256,24 +1371,14 @@ window.LogCut = (() => {
     el('local').onclick = function () {
       el('file').click();
     };
-    el('file').onchange = async function () {
-      var file = this.files[0],
-        id = ++loadId;
-      this.value = '';
-      try {
-        if (file) {
-          var uri = await readFileAsDataUri(file);
-          if (activeCut === state && id === loadId) useImage(uri);
-        }
-      } catch (e) {
-        fail(e);
-      }
-    };
+    bindUpload(el('file'), 'photo', '사진', useImage);
     el('clear').onclick = function () {
+      uploads.photo = null;
       useImage('');
     };
 
     el('url').oninput = () => {
+      uploads.photo = null;
       const input = el('url');
       const id = ++loadId;
       if (!input.value.trim()) return useImage('');
@@ -1297,7 +1402,10 @@ window.LogCut = (() => {
         im.alt = '사진 선택';
         im.src = src;
         b.append(im);
-        b.onclick = () => useImage(src);
+        b.onclick = () => {
+          uploads.photo = null;
+          useImage(src);
+        };
         grid.append(b);
       }
     };
@@ -1343,7 +1451,7 @@ window.LogCut = (() => {
     function apply() {
       try {
         var tpl = importQuoteCutJson(el('json-input').value);
-        el('hint').textContent = tpl.name + ' 적용 완료';
+        el('hint').textContent = tpl ? tpl.name + ' 적용 완료' : '기존 디자인을 유지했어요.';
       } catch (error) {
         el('hint').textContent =
           error instanceof SyntaxError ? 'JSON 형식을 확인하세요.' : error.message;
@@ -1374,6 +1482,8 @@ window.LogCut = (() => {
     for (let action of ['banner-btn', 'insert', 'export-btn']) {
       el(action).onclick = async () => {
         if (state.busy) return;
+        if (uploads.photo || uploads.stamp)
+          return toast('이미지 파일을 확인하고 있어요. 확인이 끝나면 다시 눌러 주세요.');
         const input = el('url');
         if (checks.has(input)) {
           input.focus();
@@ -1382,15 +1492,17 @@ window.LogCut = (() => {
             : '사진을 확인하고 있어요. 미리보기가 바뀌면 다시 눌러 주세요.');
         }
         state.busy = true;
+        const lastNotice = timer;
         try {
           const c = quoteCutCard(state, { forExport: true });
           const page = await snapshotLogHtmlToPng(c.html, c.width, c.bg, c.css);
-          if (page.missingImages) throw Error('외부 이미지가 차단됐습니다. 파일을 선택해 주세요.');
+          if (page.missingImages) throw Error('사진이나 도장을 읽지 못했어요. 이미지 파일이나 주소를 확인해 주세요.');
           const blob = page.blob || (await (await fetch(page.src)).blob());
           if (activeCut !== state) return;
           if (action === 'export-btn') {
             triggerBlobDownload(blob, '명대사컷_' + c.name + '.png');
-            toast('PNG 저장을 시작했습니다.');
+            // Keep a newer upload warning visible if this earlier export just finished.
+            if (lastNotice === timer || el('toast').hidden) toast('PNG 저장을 시작했습니다.');
           } else {
             const uri = await readFileAsDataUri(blob);
             if (activeCut === state) {
@@ -1399,7 +1511,9 @@ window.LogCut = (() => {
             }
           }
         } catch (e) {
-          fail(e);
+          if (e.message?.startsWith('한 장으로 저장하기에는 너무 길어요.'))
+            fail(Error('명대사 컷 한 장에 담기엔 너무 길어요. 대사나 보조 줄을 줄여 주세요.'));
+          else fail(e);
         } finally {
           state.busy = false;
         }
