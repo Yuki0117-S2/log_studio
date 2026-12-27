@@ -9,7 +9,7 @@
   }
   function textPanel(record,live){
     if(['img','video','iframe','hr','br'].includes(record.tag)||!record.el.textContent.trim())return '';
-    const st=styleOf(record,live),value=p=>st.getPropertyValue(p),name=V.firstFont(value('font-family'));
+    const st=styleOf(record,live),value=p=>(p==='color'&&window.ArcaDark.inkColor(record.el))||st.getPropertyValue(p),name=V.firstFont(value('font-family'));
     const font=V.fonts.find(([, ,stack])=>V.firstFont(stack).toLowerCase()===name.toLowerCase());
     const numeric=(label,prop,unit,min)=>{const n=parseFloat(value(prop));return `<label class="field">${label}<input type="number" step="any" ${min===undefined?'':`min="${min}"`} data-easy-style="${prop}" data-unit="${unit}" value="${Number.isFinite(n)?Math.round(n*100)/100:''}" placeholder="기본값"></label>`;};
     const rgb=/^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/.exec(value('color'));
@@ -27,6 +27,6 @@
   function foldContent({number='1',title='제목',subtitle='설명',arrow='⌵'}={}){
     return `<span style="display:table;width:100%;border-collapse:collapse;text-align:left;"><span style="display:table-cell;width:1%;padding-right:24px;vertical-align:middle;white-space:nowrap;"><span data-arca-fold-part="number" style="font-size:40px;font-weight:700;line-height:1;">${e(number)}</span></span><span style="display:table-cell;vertical-align:middle;"><span data-arca-fold-part="title" style="display:block;font-size:15px;font-weight:700;line-height:1.3;margin-bottom:4px;">${e(title)}</span><span data-arca-fold-part="subtitle" style="display:block;font-size:12px;font-weight:400;line-height:1.4;">${e(subtitle)}</span></span><span style="display:table-cell;width:40px;vertical-align:middle;text-align:right;"><span data-arca-fold-part="arrow" style="font-size:20px;font-weight:400;line-height:1;">${e(arrow)}</span></span></span>`;
   }
-  function foldBlock(){return `<details style="margin:16px 0;background:#ffffff;color:#000000;font-family:${e(V.fonts[0][2])};"><summary data-arca-fold-title="true" style="display:block;list-style:none;padding:20px 40px;font-weight:400;">${foldContent()}</summary><div style="padding:20px;"><p style="margin:0;">내용</p></div></details>`;}
+  function foldBlock(){return `<details style="margin:16px 0;background:rgba(128,128,128,0.10);font-family:${e(V.fonts[0][2])};"><summary data-arca-fold-title="true" style="display:block;list-style:none;padding:20px 40px;font-weight:400;">${foldContent()}</summary><div style="padding:20px;"><p style="margin:0;">내용</p></div></details>`;}
   window.ArcaEasy={textPanel,foldPanel,summary,foldContent,foldBlock,parts};
 })();

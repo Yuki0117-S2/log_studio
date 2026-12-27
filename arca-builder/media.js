@@ -5,15 +5,45 @@
   const ratios=['16x9','4x3','1x1','21x9'];
   const local=new Map();
   const youtubeHost=host=>/^(?:(?:www|m|music)\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(host);
-  const https=C.mediaUrl;
+  const blocked=value=>/(?:^|\/)blocked\.mp4$/i.test(String(value||'').trim().split(/[?#]/,1)[0]);
+  const https=value=>blocked(value)?'':C.mediaUrl(value);
+  function posterAddress(input){
+    const raw=String(input||'').trim();
+    if(!raw)return '';
+    const src=https(raw),url=src&&new URL(src);
+    if(!url||youtubeHost(url.hostname)||/\.(?:html?|pdf|mp4|webm|m4v|mov|ogv|js)$/i.test(url.pathname))
+      throw Error('포스터에는 같은 글에 올린 사진의 HTTPS 주소나 //로 시작하는 src를 넣거나, 사용하지 않으면 비워 주세요.');
+    return raw;
+  }
+  // Rebuild only the editor metadata that belongs to this clip. Never copy
+  // arbitrary attributes, event handlers or a pasted node into the active page.
+  function videoInfo(node){
+    const attrs={};
+    const classes=[...node.classList].filter(name=>/^fr-[\w-]+$/.test(name));
+    if(classes.length)attrs.class=classes.join(' ');
+    const original=node.getAttribute('data-originalurl');
+    if(https(original))attrs['data-originalurl']=original;
+    for(const key of ['width','height']){
+      const size=node.getAttribute(key);
+      if(/^\d+$/.test(size))attrs[key]=size;
+    }
+    if(node.hasAttribute('aria-label'))attrs['aria-label']=node.getAttribute('aria-label');
+    const preload=(node.getAttribute('preload')||'').toLowerCase();
+    return {attrs,poster:node.getAttribute('poster')||'',title:node.getAttribute('title')||'',
+      preload:['auto','metadata','none'].includes(preload)?preload:'none',
+      loop:node.hasAttribute('loop'),muted:node.hasAttribute('muted'),autoplay:node.hasAttribute('autoplay')};
+  }
   function parseLink(input){
     const raw=String(input||'').trim();
+    if(blocked(raw))throw Error('blocked.mp4는 차단된 영상 주소입니다. 같은 글에 올린 원본 영상의 src를 다시 넣어 주세요.');
     const value=https(/^(?:(?:www|m|music)\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)\//i.test(raw)?'https://'+raw:raw);
     if(!value)throw Error('신뢰하는 HTTPS 영상 주소 또는 아카라이브 영상 HTML을 넣어 주세요.');
     const url=new URL(value);
     if(!youtubeHost(url.hostname)){
       if(/\.(?:html?|jpe?g|webp|png|gif|svg|txt|pdf)$/i.test(url.pathname))throw Error('영상 파일의 직접 주소가 필요합니다.');
-      return {url:value,type:'video'};
+      // Playback needs HTTPS when the builder runs offline. The post keeps
+      // the exact original scheme and query, including protocol-relative URLs.
+      return {url:value,source:raw,type:'video'};
     }
     const path=url.pathname, q=url.searchParams;
     const id=url.hostname.endsWith('youtu.be')?path.split('/')[1]:path==='/watch'?q.get('v'):path.match(/^\/(?:embed|shorts|live)\/([\w-]+)\/?$/)?.[1];
@@ -25,10 +55,11 @@
   }
   function sources(input){
     const text=String(input||'').trim();
-    if(!text.startsWith('<'))return [parseLink(text)];
+    if(!text.startsWith('<'))return [parseLink(text.replace(/&amp;/gi,'&'))];
     // Inert template: never insert pasted nodes, event handlers or scripts into the document.
     const t=document.createElement('template');t.innerHTML=text;
     const clips=[];
+    let problem='';
     for(const node of t.content.querySelectorAll('video,iframe,source')){
       if(node.localName==='source'&&node.closest('video'))continue;
       const candidates=[node,...node.querySelectorAll('source')];
@@ -36,13 +67,14 @@
         const raw=child.getAttribute('src')||child.getAttribute('data-src');
         if(!raw)continue;
         let item;
-        try{item=parseLink(raw);}catch{continue;}
+        try{item=parseLink(raw);}catch(err){problem=problem||err.message;continue;}
         if(node.localName==='iframe'&&item.type!=='youtube')continue;
-        clips.push({...item,loop:node.hasAttribute('loop')||item.loop,muted:node.hasAttribute('muted')||item.muted});
+        if(item.type==='video'&&node.localName==='video')clips.push({...item,...videoInfo(node)});
+        else clips.push({...item,loop:node.hasAttribute('loop')||item.loop,muted:node.hasAttribute('muted')||item.muted});
         break;
       }
     }
-    if(!clips.length)throw Error('HTML에서 사용 가능한 영상이 없습니다. video의 src 또는 유튜브 링크를 확인해 주세요.');
+    if(!clips.length)throw Error(problem||'HTML에서 사용 가능한 영상이 없습니다. video의 src 또는 유튜브 링크를 확인해 주세요.');
     return clips;
   }
   function embed(item,loop,muted){
@@ -52,13 +84,16 @@
     if(muted)url.searchParams.set('mute','1');
     return url.href;
   }
-  function build({item,localId,title,ratio,max,loop,muted},root){
+  function build({item,localId,title,ratio,max,loop,muted,poster},root){
     const yt=item?.type==='youtube';
+    poster=yt?'':posterAddress(poster);
     const titleAttr=e(title||(yt?'YouTube 영상':'동영상'));
     const common='title="'+titleAttr+'" style="display:block;width:100%;height:100%;border:0;"';
+    const attrs=Object.entries(item?.attrs||{}).map(([key,value])=>' '+key+'="'+e(value)+'"').join('');
     const player=yt?
       '<iframe src="'+e(embed(item,loop,muted))+'" '+common+' allow="encrypted-media; fullscreen; picture-in-picture" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>':
-      '<video controls playsinline preload="none"'+(item?' src="'+e(item.url)+'"':'')+(localId?' data-arca-local-video="'+e(localId)+'"':'')+
+      '<video controls playsinline preload="'+(item?.preload||'none')+'"'+(item?' src="'+e(item.source)+'"':'')+
+      (poster?' poster="'+e(poster)+'"':'')+attrs+(item?.autoplay?' autoplay':'')+(localId?' data-arca-local-video="'+e(localId)+'"':'')+
       (loop?' loop':'')+(muted?' muted':'')+' '+common+'>이 브라우저에서 동영상을 재생할 수 없습니다.</video>';
     const wrap=document.createElement('span');
     wrap.style.cssText=root?.getAttribute('style')||'display:inline-block;width:100%;vertical-align:top;font-size:0;line-height:0;';
@@ -76,7 +111,8 @@
   }
   function open(api,root=null){
     const player=root?.querySelector('video,iframe'),ref=player?.dataset.arcaLocalVideo||'';
-    let fileId=ref,temporary='',options=[],lastInput='',flagsEdited=false;
+    let fileId=ref,temporary='',options=[],lastInput='',sourceError='';
+    let flagsEdited=false,posterEdited=false,titleEdited=false;
     const old=player?.getAttribute('src')||'';
     const size=parseInt(root?.style.maxWidth)||640;
     const ratio=ratios.find(x=>player?.parentElement.classList.contains('ratio-'+x))||'16x9';
@@ -87,6 +123,9 @@
           <textarea id="clipSource" rows="3" spellcheck="false" placeholder="유튜브 링크, HTTPS MP4 주소 또는 &lt;video …&gt; HTML" style="resize:vertical;min-height:68px">${e(old)}</textarea>
         </label>
         <div id="clipChoices" hidden><label class="field">가져올 영상<select id="clipChoice"></select></label></div>
+        <div id="clipPosterField"><label class="field">포스터 사진 주소 (선택)
+          <input id="clipPoster" type="text" spellcheck="false" autocomplete="off" placeholder="같은 글의 포스터 이미지 src 전체">
+        </label></div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input type="file" id="clipFile" accept="video/*" hidden>
           <button type="button" id="clipChoose">기기에서 영상 선택</button>
@@ -109,7 +148,7 @@
         <div class="modal-actions" style="flex-wrap:wrap"><button type="button" id="clipPreview">재생 확인</button><button type="button" id="clipAdd" class="primary">${root?'변경 적용':'동영상 넣기'}</button></div>
       </section>`);
     const input=$('clipSource'),view=$('clipView'),error=$('clipError'),choice=$('clipChoice'),loop=$('clipLoop'),muted=$('clipMuted');
-    const originalHelp=$('clipHelp').textContent;
+    const originalHelp=$('clipHelp').textContent,poster=$('clipPoster'),description=$('clipTitle');
     const report=message=>{error.textContent=message;};
     function release(){
       if(temporary){URL.revokeObjectURL(local.get(temporary)?.url);local.delete(temporary);temporary='';}
@@ -117,33 +156,63 @@
     function cleanup(){view.replaceChildren();release();$('modal').removeEventListener('close',cleanup);}
     $('modal').addEventListener('close',cleanup);
     function current(){return options[Number(choice.value)||0];}
-    function refresh(flags=false){
+    function refresh(sourceChanged=false){
       view.replaceChildren();report('');
-      const item=current(),file=local.get(fileId);
-      if(flags&&!root&&!fileId&&!flagsEdited){loop.checked=!!item?.loop;muted.checked=!!item?.muted;}
+      const item=current(),file=local.get(fileId),yt=item?.type==='youtube';
+      if(sourceChanged){
+        // Linking a published URL to a local clip must not reset its settings.
+        const linkLocal=ref&&fileId===ref&&!old&&!yt;
+        const saved=linkLocal?videoInfo(player):null;
+        if(!flagsEdited){
+          loop.checked=!!(item?.loop??saved?.loop);
+          muted.checked=!!(item?.muted??saved?.muted);
+        }
+        if(!posterEdited)poster.value=item?.poster||saved?.poster||'';
+        const label=item?.title||saved?.title||'';
+        if(!titleEdited)description.value=['동영상','YouTube 영상'].includes(label)?'':label;
+      }
+      $('clipPosterField').hidden=yt;
       $('clipClear').hidden=!fileId;
       const label=item?.type==='youtube'?'YouTube':item?'직접 영상 주소':'';
       $('clipStatus').textContent=[file?'기기 파일 · '+file.name:fileId?'이 탭에 원본이 없습니다. 파일을 다시 선택하거나 게시용 주소를 넣으세요.':'',label].filter(Boolean).join(' / ');
-      $('clipHelp').textContent=item?.type==='youtube'?'유튜브는 재생 확인을 누르면 연결됩니다. 편집 화면에는 영상 위치만 표시합니다. 실제 게시 후 재생과 음소거를 확인하세요.':file&&item?'편집 화면과 재생 확인에는 기기 파일을 사용합니다. 게시 예상에서는 연결한 주소로 재생하세요.':originalHelp;
+      const guide='같은 글에 올린 영상과 포스터의 주소 전체를 사용하세요. 외부 영상은 차단될 수 있습니다. 재생 버튼으로 시작하고 게시 후 반복 여부를 확인하세요. 자동 시작이나 한 번만 재생되는 동작은 보장되지 않습니다.';
+      $('clipHelp').textContent=yt?'유튜브는 재생 확인을 누르면 연결됩니다. 편집 화면에는 영상 위치만 표시합니다. 실제 게시 후 재생과 음소거를 확인하세요.':
+        (file&&item?'편집 화면과 재생 확인에는 기기 파일을 사용합니다. 게시 예상에서는 연결한 주소로 재생하세요. ':item?'':originalHelp+' ')+guide;
+      if(!yt)try{posterAddress(poster.value);}catch(err){report(err.message);}
     }
     function parse(){
       options=[];lastInput=input.value;
-      let message='';
-      if(input.value.trim())try{options=sources(input.value);}catch(err){message=err.message;}
+      sourceError='';
+      if(input.value.trim())try{
+        if(player?.localName==='video'&&input.value.trim()===old){
+          options=[{...parseLink(old),...videoInfo(player)}];
+        }else{
+          options=sources(input.value);
+          if(player?.localName==='video'&&old&&!input.value.trim().startsWith('<')&&options[0]?.type==='video'&&https(old)){
+            const before=new URL(https(old)),after=new URL(options[0].url);
+            if(before.hostname==='ac.arca.live'&&before.origin===after.origin&&before.pathname===after.pathname&&
+               ['expires','key'].every(key=>before.searchParams.has(key)&&after.searchParams.has(key))){
+              for(const key of ['expires','key']){before.searchParams.delete(key);after.searchParams.delete(key);}
+              if(before.href===after.href)options[0]={...options[0],...videoInfo(player)};
+            }
+          }
+        }
+      }catch(err){sourceError=err.message;}
       choice.replaceChildren(...options.map((item,i)=>new Option((i+1)+' · '+(item.id||new URL(item.url).pathname.split('/').pop()||'영상').slice(0,55),String(i))));
       $('clipChoices').hidden=options.length<2;
-      refresh(input.value.trim().startsWith('<')||current()?.type==='youtube');
-      report(message);
+      refresh(true);
+      if(sourceError)report(sourceError);
     }
     function get(){
       if(input.value!==lastInput)parse();
       const item=current();
-      if(!item&&input.value.trim())throw Error('유튜브 링크, 신뢰하는 HTTPS 파일 주소 또는 영상 HTML을 확인해 주세요.');
+      if(!item&&input.value.trim())throw Error(sourceError||'유튜브 링크, 신뢰하는 HTTPS 파일 주소 또는 영상 HTML을 확인해 주세요.');
       if(!item&&!local.has(fileId))throw Error('영상 주소를 넣거나 기기 파일을 선택하세요.');
       if(item?.type==='youtube'&&fileId)throw Error('유튜브로 교체하려면 먼저 파일 연결을 해제하세요.');
       const max=Number($('clipWidth').value);
       if(!Number.isSafeInteger(max)||max<1)throw Error('최대 너비를 양의 정수로 입력하세요.');
-      return {item,localId:fileId,title:$('clipTitle').value.trim(),ratio:$('clipRatio').value,max,loop:loop.checked,muted:muted.checked};
+      return {item,localId:fileId,title:description.value.trim(),ratio:$('clipRatio').value,max,loop:loop.checked,muted:muted.checked,
+        poster:item?.type==='youtube'?'':posterAddress(posterEdited?poster.value.replace(/&amp;/gi,'&'):poster.value)};
     }
     function preview(){
       report('');
@@ -157,13 +226,29 @@
           el.src=embed(data.item,data.loop,data.muted);
         }else{
           el.controls=true;el.playsInline=true;el.muted=data.muted;el.loop=data.loop;el.preload='metadata';
+          if(data.poster)el.poster=https(data.poster);
           el.onerror=()=>{if(view.contains(el))report('재생할 수 없습니다. 영상 형식과 주소 만료 또는 접근 제한을 확인하세요.');};
           el.src=file?.url||data.item.url;
         }
         view.replaceChildren(el);
       }catch(err){report(err.message);}
     }
-    input.oninput=parse;choice.onchange=()=>refresh(true);
+    input.oninput=parse;
+    choice.onchange=()=>{
+      // Imported metadata belongs to the selected video in a multi-clip paste.
+      flagsEdited=posterEdited=titleEdited=false;
+      refresh(true);
+    };
+    poster.oninput=()=>{
+      posterEdited=true;
+      report(sourceError);
+      const el=view.querySelector('video');
+      try{
+        const src=posterAddress(poster.value.replace(/&amp;/gi,'&'));
+        if(el){if(src)el.poster=https(src);else el.removeAttribute('poster');}
+      }catch(err){el?.removeAttribute('poster');report(err.message);}
+    };
+    description.oninput=()=>{titleEdited=true;};
     $('clipChoose').onclick=()=>{$('clipFile').value='';$('clipFile').click();};
     $('clipFile').onchange=event=>{
       const file=event.target.files[0];if(!file)return;
@@ -189,6 +274,10 @@
       }catch(err){report(err.message);}
     };
     parse();
+    if(player){
+      description.value=['동영상','YouTube 영상'].includes(title)?'':title;
+      if(!old&&player.localName==='video')poster.value=player.getAttribute('poster')||'';
+    }
     if(player?.localName==='video'){loop.checked=player.hasAttribute('loop');muted.checked=player.hasAttribute('muted');}
     if(player?.localName==='iframe'){loop.checked=!!current()?.loop;muted.checked=!!current()?.muted;}
   }

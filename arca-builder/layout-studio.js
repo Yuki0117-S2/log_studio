@@ -35,7 +35,7 @@
     return `<div data-arca-board="true" style="${areaStyle.replace('300px','100px')}">${items}${block(`<div style="background:${lineColor};font-size:0;line-height:0;">&nbsp;</div>`,{x:25,y:80,w:50,h:2})}</div>`;
   }
   function music(url,title,loop,compact){
-    return `<div style="padding:20px;text-align:center;background:linear-gradient(#ffffff,#ffffff);font-family:Pretendard,sans-serif;"><video controls playsinline preload="none"${loop?' loop':''} src="${e(url)}" style="display:block;width:100%;max-width:480px;height:${compact?'54px':'240px'};margin:0 auto;">이 브라우저에서 영상을 재생할 수 없습니다.</video><p style="margin:16px 0 0;font-size:16px;color:#000000;background-color:rgba(0,0,0,0.004);">${e(title)}</p></div>`;
+    return `<div style="padding:20px;text-align:center;background:linear-gradient(#ffffff,#ffffff);font-family:Pretendard,sans-serif;"><video controls playsinline preload="none"${loop?' loop':''} src="${e(url)}" style="display:block;width:100%;max-width:480px;height:${compact?'54px':'240px'};margin:0 auto;">이 브라우저에서 영상을 재생할 수 없습니다.</video><p style="margin:16px 0 0;font-size:16px;color:transparent;text-shadow:0 0 0 #000000;background-color:rgba(0,0,0,0.004);">${e(title)}</p></div>`;
   }
   function create(api){
     let cancelDrag=()=>{};

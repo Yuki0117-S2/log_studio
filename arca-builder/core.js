@@ -45,11 +45,12 @@
         }
         i = end; continue;
       }
-      if (/^(div|p|h[1-6]|table|ul|ol|blockquote|details|pre|hr)$/.test(tag)) closeImplicit(['p'], ['td','th','div','body'], start);
+      if (/^(div|figure|figcaption|p|h[1-6]|table|ul|ol|blockquote|details|pre|hr)$/.test(tag)) closeImplicit(['p'], ['td','th','div','body'], start);
       if (tag === 'li') closeImplicit(['li'], ['ul','ol'], start);
       if (tag === 'tr') closeImplicit(['tr'], ['table','tbody','thead','tfoot'], start);
       if (tag === 'td' || tag === 'th') closeImplicit(['td','th'], ['tr'], start);
       const rec = { id:'n' + records.length, marker:attr, tag, start, openEnd:end, closeStart:end, end, implicit:false };
+      if(tag==='a'&&stack.some(open=>open.tag==='a'))diagnostics.push({rec,message:'링크가 겹쳐 있어 브라우저가 카드를 나눌 수 있어요. 두 번째 링크를 카드 밖으로 옮겨주세요.'});
       records.push(rec);
       let point = end - 1; if (source[point - 1] === '/') point--;
       inserts.push({point, text:` ${attr}="${rec.id}"`});
@@ -108,17 +109,24 @@
     const html = el.outerHTML; return html.slice(0,tagEnd(html,1));
   }
   function canPlace(model, moving, target, position) {
-    if (!target) return !/^(html|head|body|summary|tr|td|th|thead|tbody|tfoot|li|rt)$/.test(moving.tag);
+    if (!target) return !/^(html|head|body|summary|figcaption|tr|td|th|thead|tbody|tfoot|li|rt)$/.test(moving.tag);
     if (moving.start <= target.start && target.start < moving.end) return false;
     if (/^(html|head|body)$/.test(moving.tag)) return false;
     const parent = position === 'inside' ? target.el : target.el.parentElement;
     if (!parent || VOID.has(parent.localName)) return false;
     const pt = parent.localName, tag = moving.tag;
+    if(tag==='figcaption')return pt==='figure'&&![...parent.children].some(n=>n.localName==='figcaption'&&n!==moving.el);
+    const blockCard=tag==='a'&&moving.el?.querySelector('div,p,table,ul,ol,details,h1,h2,h3,h4,h5,h6,blockquote,pre,figure');
+    if((tag==='figure'||blockCard)&&parent.closest('a,p,span,summary,pre,strong,em,h1,h2,h3,h4,h5,h6'))return false;
+    if(parent.closest('a')&&(tag==='a'||tag==='summary'||tag==='details'||moving.el?.querySelector('a,details,summary')))return false;
     if (pt === 'table') return /^(thead|tbody|tfoot|tr)$/.test(tag);
     if (/^(thead|tbody|tfoot)$/.test(pt)) return tag === 'tr';
     if (pt === 'tr') return tag === 'td' || tag === 'th';
     if (pt === 'ul' || pt === 'ol') return tag === 'li';
     if (/^(td|th|tr|thead|tbody|tfoot|li|summary|rt)$/.test(tag)) return tag === 'summary' && pt === 'details' && !parent.querySelector(':scope > summary') || tag === 'rt' && pt === 'ruby';
+    if(parent.closest('a')){
+      if(pt==='a'&&tag==='div')return !parent.parentElement?.closest('p,span,summary,strong,em,pre,h1,h2,h3,h4,h5,h6');
+    }
     if(pt==='span'&&tag==='details'&&parent.classList.contains('user-select-all'))return true;
     if (/^(img|br|hr|summary|p|h[1-6]|span|strong|em|a|pre)$/.test(pt) && /^(div|p|table|ul|ol|details|h[1-6]|blockquote|pre)$/.test(tag)) return false;
     return true;
@@ -138,42 +146,67 @@
   }
   function imageTarget(model,record){
     if(!record?.el)return null;
-    if(record.tag==='img')return record;
+    if(record.tag==='img')return isStoredPhoto(record.el)?null:record;
     const card=record.el.closest('[data-arca-gallery-item]');
     if(card){
-      const image=card.querySelector('img');
+      const image=[...card.querySelectorAll('img')].find(el=>!isStoredPhoto(el));
       return image ? model.byId.get(image.getAttribute(model.attr)) : null;
     }
     if(!['td','th'].includes(record.tag))return null;
-    const imgs=record.el.querySelectorAll('img');
+    const all=record.el.querySelectorAll('img'),imgs=[...all].filter(el=>!isStoredPhoto(el));
     if(imgs.length===1)return model.byId.get(imgs[0].getAttribute(model.attr))||null;
-    if(!imgs.length&&!record.el.textContent.trim()&&[...record.el.children].every(el=>el.localName==='br'))return record;
+    if(!all.length&&!record.el.textContent.trim()&&[...record.el.children].every(el=>el.localName==='br'))return record;
     return null;
+  }
+  function isStoredPhoto(el){
+    return el?.localName==='img'&&el.style.width==='0px'&&el.style.height==='0px'&&!!arcaPhoto(el.getAttribute('src'));
+  }
+  function mediaClasses(el){
+    return [...el.classList].filter(c=>/^fr-[a-z0-9_-]+$/i.test(c)).join(' ');
+  }
+  function captionEdit(model,r,alt){
+    const box=r.el.closest('[data-arca-gallery-item],figure,[data-arca-photo-box]');
+    if(!box||[...box.querySelectorAll('img')].filter(el=>!isStoredPhoto(el)).length!==1)return null;
+    const p=box.matches('[data-arca-gallery-item]')?box.querySelector(':scope > div > p'):
+      box.querySelector(':scope > [data-arca-caption="auto"]');
+    if(!p||p.children.length||p.textContent!==(r.el.getAttribute('alt')||'이미지')||p.getAttribute('data-arca-caption')==='manual')return null;
+    const rec=model.byId.get(p.getAttribute(model.attr));
+    return rec?{start:rec.openEnd,end:rec.closeStart,html:escape(alt||'이미지')}:null;
+  }
+  function applyImageEdits(model,edits,offset){
+    let source=model.source;
+    for(const edit of edits.filter(Boolean).sort((a,b)=>b.start-a.start)){
+      source=patch(source,edit.start,edit.end,edit.html);
+      if(edit.start<offset)offset+=edit.html.length-(edit.end-edit.start);
+    }
+    return {source,offset};
   }
   function placeImage(model,record,attrs){
     const target=imageTarget(model,record);if(!target)throw new Error('이미지 칸이나 빈 표 셀에 놓아주세요.');
-    if(target.tag==='img')return {source:patch(model.source,target.start,target.openEnd,openingWith(target,{...attrs,srcset:null})),offset:target.start};
+    if(target.tag==='img')return applyImageEdits(model,[
+      {start:target.start,end:target.openEnd,html:openingWith(target,{'data-originalurl':null,class:null,title:null,...attrs,srcset:null})},
+      captionEdit(model,target,attrs.alt)
+    ],target.start);
     const html='<img '+Object.entries(attrs).filter(([,v])=>v!==null).map(([k,v])=>k+'="'+escape(v)+'"').join(' ')+' style="'+imageStyle+'">';
     return {source:patch(model.source,target.openEnd,target.closeStart,html),offset:target.openEnd};
   }
   function swapImages(model,from,to){
     const target=imageTarget(model,to);
-    if(from?.tag!=='img'||!from.el?.getAttribute('src')||!target)throw new Error('옮길 이미지와 대상 이미지 칸을 확인해 주세요.');
+    if(from?.tag!=='img'||isStoredPhoto(from.el)||!from.el?.getAttribute('src')||!target)throw new Error('옮길 이미지와 대상 이미지 칸을 확인해 주세요.');
     if(from.id===target.id)return {source:model.source,offset:from.start};
-    const keys=['src','srcset','alt','title','data-arca-publish'];
+    const keys=['src','srcset','alt','title','data-arca-publish','data-originalurl','class'];
     const read=el=>Object.fromEntries(keys.map(k=>[k,el?.getAttribute(k)??null]));
-    const incoming=read(from.el),outgoing=target.tag==='img'?read(target.el):{src:null,srcset:null,alt:'이미지',title:null,'data-arca-publish':null};
+    const incoming=read(from.el),outgoing=target.tag==='img'?read(target.el):{...read(null),alt:'이미지'};
     const edits=[{start:from.start,end:from.openEnd,html:openingWith(from,outgoing)}];
     if(target.tag==='img')edits.push({start:target.start,end:target.openEnd,html:openingWith(target,incoming)});
     else edits.push({start:target.openEnd,end:target.closeStart,html:'<img '+Object.entries(incoming).filter(([,v])=>v!==null).map(([k,v])=>k+'="'+escape(v)+'"').join(' ')+' style="'+imageStyle+'">'});
-    let source=model.source,offset=target.tag==='img'?target.start:target.openEnd;
-    for(const edit of [...edits].sort((a,b)=>b.start-a.start))source=patch(source,edit.start,edit.end,edit.html);
-    for(const edit of edits)if(edit.start<offset)offset+=edit.html.length-(edit.end-edit.start);
-    return {source,offset};
+    edits.push(captionEdit(model,from,outgoing.alt));
+    if(target.tag==='img')edits.push(captionEdit(model,target,incoming.alt));
+    return applyImageEdits(model,edits,target.tag==='img'?target.start:target.openEnd);
   }
   function clearImage(model,record){
-    const target=imageTarget(model,record);if(target?.tag!=='img')throw new Error('삭제할 이미지를 선택해 주세요.');
-    return {source:patch(model.source,target.start,target.openEnd,openingWith(target,{src:null,srcset:null,'data-arca-publish':null,title:null,alt:'이미지'})),offset:target.start};
+    const target=imageTarget(model,record);if(target?.tag!=='img')throw new Error('일반 이미지를 선택해 주세요. 배경 원본은 배경과 함께 관리하세요.');
+    return placeImage(model,target,{src:null,'data-arca-publish':null,alt:'이미지'});
   }
   function normalizeUrl(value){const v=String(value||'').trim();return v.startsWith('//')?'https:'+v:v;}
   // Validate without reserializing the signed query or changing its parameter order.
@@ -225,15 +258,25 @@
     if(unescaped!==text){notices.push('복사 과정의 \\<, \\/, \\_ 이스케이프를 정리했어요.');text=unescaped;}
     if(!/<img\b/i.test(text)&&/&lt;\s*img\b/i.test(text)){const decoder=document.createElement('textarea');decoder.innerHTML=text;text=decoder.value;notices.push('텍스트로 표시된 HTML을 읽었어요.');}
     const items=[];
+    if(/^(?:class|alt|data-originalurl|style|width|height)\s*=/i.test(text)&&/^[^<>]*\ssrc\s*=[^<>]*>/i.test(text)){
+      text='<img '+text;notices.push('첫 img 태그의 잘린 시작 부분을 복구했어요.');
+    }
     const leading=/^src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(text);
-    if(leading){const decoder=document.createElement('textarea');decoder.innerHTML=leading[1]??leading[2]??leading[3];items.push({raw:decoder.value,alt:''});notices.push('첫 부분의 <img가 잘려 있어 첫 src 주소도 함께 복구했어요.');}
+    // Only decode complete entity references in plain URLs. For instance,
+    // &copy= or &not= can be literal keys in an uploaded file's query.
+    const rawUrl=value=>value.replace(/&(?:amp|#38|#x26);/gi,'&');
+    if(leading){
+      if(text.includes('>'))text='<img '+text;
+      else items.push({raw:rawUrl(leading[1]??leading[2]??leading[3]),alt:''});
+      notices.push('첫 부분의 <img가 잘려 있어 첫 src 주소도 함께 복구했어요.');
+    }
     if(/<img\b/i.test(text)){
       const doc=new DOMParser().parseFromString(text,'text/html');
-      for(const img of doc.querySelectorAll('img'))items.push({raw:img.getAttribute('src')||'',alt:img.getAttribute('alt')||''});
-    }else if(!leading){for(const line of text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){const decoder=document.createElement('textarea');decoder.innerHTML=line;items.push({raw:decoder.value,alt:''});}}
-    const images=items.map((item,i)=>{const url=normalizeUrl(item.raw);return {url,alt:item.alt||'이미지 '+(i+1),valid:!!url&&safeUrl(url,'media'),expiry:expiryInfo(url)};});
+      for(const img of doc.querySelectorAll('img'))items.push({raw:img.getAttribute('src')||'',alt:img.getAttribute('alt')||'',className:mediaClasses(img),originalUrl:img.getAttribute('data-originalurl')||''});
+    }else if(!leading){for(const line of text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){items.push({raw:rawUrl(line),alt:''});}}
+    const images=items.map((item,i)=>{const url=item.raw.trim();return {url,className:item.className||'',originalUrl:item.originalUrl||'',alt:item.alt||'이미지 '+(i+1),valid:!!url&&safeUrl(url,'media'),expiry:expiryInfo(url)};});
     const relative=items.filter(x=>x.raw.trim().startsWith('//')).length;
-    if(relative)notices.push(`//로 시작한 주소 ${relative}개에 https:를 붙였어요. key·expires 값은 유지해요.`);
+    if(relative)notices.push(`//로 시작한 주소 ${relative}개는 원래 표기와 key·expires 값을 유지해요.`);
     return {images,notices};
   }
   function safeUrl(value, kind='link') {
@@ -243,13 +286,41 @@
     if (kind === 'link' && /^(#|mailto:|tel:)/i.test(v)) return true;
     return false;
   }
+  function blockedVideo(raw){
+    try{return /(?:^|\/)blocked\.mp4$/i.test(new URL(String(raw),'https://arca.live/').pathname);}catch(_){return false;}
+  }
   function mediaUrl(raw){
     const value=normalizeUrl(raw);
     if(!/^https:\/\//i.test(value)||/[\s<>"\\\x00-\x1f\x7f]/.test(value)||!safeUrl(value,'media'))return '';
-    return value;
+    return blockedVideo(value)?'':value;
   }
-  // The editable image keeps its handles and crop. Publish its frame separately,
-  // after CSS cleanup, so a pasted image only needs max-width and border.
+  // Keep direct HTML-mode photo decoration separate from spacing on its frame.
+  function publishPhoto(image){
+    if(isStoredPhoto(image))return;
+    const style=image.style,mode=image.getAttribute('data-arca-image-frame');
+    const crop=style.borderRadius==='50%'&&style.objectFit==='cover';
+    if(mode==='paste'||image.hasAttribute('data-arca-item')||(mode==='true'&&crop)){
+      publishImageFrame(image);return;
+    }
+    image.removeAttribute('data-arca-image-frame');
+    for(const prop of ['object-fit','object-position','aspect-ratio'])style.removeProperty(prop);
+    if(!style.maxWidth)style.maxWidth='100%';
+    if(!['Top','Right','Bottom','Left'].some(k=>style['border'+k+'Width']||style['border'+k+'Style']))style.border='0';
+    if(!style.height&&!image.hasAttribute('height'))style.height='auto';
+    if(![...style].some(p=>/^(padding|margin)(-|$)/.test(p))&&style.display!=='block')return;
+    const doc=image.ownerDocument;
+    const box=doc.createElement(image.parentElement.matches('div,body,figure,details,li,td,th,blockquote')?'div':'span');
+    box.style.cssText='display:block;box-sizing:border-box;max-width:100%;';
+    const left=style.marginLeft==='auto',right=style.marginRight==='auto';
+    if(left||right)box.style.textAlign=left?(right?'center':'right'):'left';
+    for(const key of [...style]){
+      if(!/^(margin|padding)(-|$)/.test(key))continue;
+      if(style.getPropertyValue(key)!=='auto')box.style.setProperty(key,style.getPropertyValue(key),style.getPropertyPriority(key));
+      style.removeProperty(key);
+    }
+    if(style.display==='block')style.removeProperty('display');
+    image.before(box);box.append(image);
+  }
   function publishImageFrame(image){
     const doc=image.ownerDocument, style=image.style;
     const inFlow=image.parentElement.matches('body,div,td,th,li,section,article,main,figure,blockquote,details');
@@ -306,6 +377,7 @@
     const issues = [];
     const photos=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
     const add = (r,level,message) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0)});
+    for(const {rec,message} of model.diagnostics)add(rec,'warn',message);
     // Scan authored text so even entity spellings and text outside an element have exact locations.
     for(const match of model.source.matchAll(/\u200d|&zwj;|&#0*8205(?!\d);?|&#[xX]0*200[dD](?![\da-fA-F]);?/g)){
       const offset=match.index;
@@ -327,7 +399,7 @@
       // (in particular, ruby fallback parentheses) or claim general support.
       const observed=tag==='figure'||(tag==='figcaption'&&el.parentElement?.localName==='figure')||
         (tag==='rp'&&el.parentElement?.localName==='ruby');
-      if(observed)add(rec,'warn',`<${tag}>는 재편집 사례에 남았어요. 게시 후 표시를 확인하세요.`);
+      if(observed&&tag==='rp')add(rec,'warn',`<${tag}>는 재편집 사례에 남았어요. 게시 후 표시를 확인하세요.`);
       if (!ALLOWED.has(tag)&&!observed) {
         if (normalize[tag]) {
           add(rec,'warn',`<${tag}>를 <${normalize[tag]}>로 바꿔 출력해요.`);
@@ -340,14 +412,25 @@
         }
       }
       if(tag==='img'&&el.getAttribute('src')?.startsWith('arca-local:')){
-        const url=normalizeUrl(el.getAttribute('data-arca-publish')||'');
+        const url=(el.getAttribute('data-arca-publish')||'').trim();
         if(url&&safeUrl(url,'media'))el.setAttribute('src',url);
         else {el.removeAttribute('src');add(rec,'warn','원본 이미지에 게시용 주소를 연결해 주세요.');}
       }
       el.removeAttribute('data-arca-publish');
       if(tag==='video'||tag==='iframe'){
         const src=mediaUrl(el.getAttribute('src'));
-        if(!src){
+        if(tag==='video'){
+          if(!el.hasAttribute('controls'))add(rec,'warn','영상에 controls가 없어요. 게시 후 수동으로 재생할 수 있도록 재생 조작부를 켜세요.');
+          if(el.hasAttribute('autoplay'))add(rec,'warn','자동 재생은 보장되지 않아요. 재생 버튼으로 시작할 수 있게 안내하세요.');
+          if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙을 수 있어요. 한 번만 재생되는지 확인하세요.');
+          if(src&&!/(^|\.)arca\.live$/i.test(new URL(src).hostname))add(rec,'warn','외부 MP4는 차단될 수 있어요. 같은 글에 영상을 올리고 전체 주소를 사용하세요.');
+          const poster=el.getAttribute('poster');
+          if(poster&&(!mediaUrl(poster)||expiryInfo(poster)?.expired))add(rec,'warn','대표 이미지 주소와 만료 시각을 확인하세요.');
+        }
+        if(blockedVideo(el.getAttribute('src'))){
+          add(rec,'error','blocked.mp4로 교체된 주소예요. 같은 글에 올린 원본 영상 주소를 다시 연결하세요.');
+          el.removeAttribute('src');
+        }else if(!src){
           add(rec,'error','게시용 영상에는 신뢰하는 HTTPS 주소가 필요해요. 주소를 연결한 뒤 내보내세요.');
           el.removeAttribute('src');
         }else if(expiryInfo(src)?.expired)add(rec,'warn','영상 주소의 만료 시각이 지났어요. 게시용 주소를 확인하세요.');
@@ -355,6 +438,8 @@
       el.removeAttribute('data-arca-local-video');
       el.removeAttribute('data-arca-clip');
       el.removeAttribute('data-arca-gallery-item');
+      el.removeAttribute('data-arca-caption');
+      el.removeAttribute('data-arca-photo-box');
       el.removeAttribute('data-arca-note');
       el.removeAttribute('data-arca-pair');
       checkPersistence(el,tag,rec,add);
@@ -363,7 +448,7 @@
         if(name===model.attr)continue;
         if(name.startsWith('on') || ['srcdoc','formaction','action','srcset','ping','background'].includes(name)) {add(rec,'error',`${name} 속성을 게시용 출력에서 제거해요.`);el.removeAttribute(name);}
         if(['href','src','poster'].includes(name)&&!safeUrl(value,name==='href'?'link':'media')){add(rec,'error',`${name}: 공개 HTTP(S) 주소가 필요해요. 임시 파일·data 주소와 실행 주소는 내보내지 않아요.`);el.removeAttribute(name);}
-        else if(['href','src','poster'].includes(name)&&value.trim().startsWith('//'))el.setAttribute(name,normalizeUrl(value));
+        else if(name==='href'&&value.trim().startsWith('//'))el.setAttribute(name,normalizeUrl(value));
         else if(['src','href'].includes(name)&&/^http:/i.test(value))add(rec,'warn','외부 주소에는 HTTPS 사용을 권장해요.');
         if(name==='class')window.ArcaSite.filter(el,rec,add);
       }
@@ -371,23 +456,35 @@
         if(el.closest('td,th'))add(rec,'warn','표 안의 이미지가 화면을 밀어낼 수 있어요. 표 밖에 배치하세요.');
         else if(tableLayout(el.parentElement))add(rec,'warn','display:table 안의 이미지가 모바일 화면 밖으로 나갈 수 있어요. 일반 div로 감싸세요.');
         const imageBox=el.style;
-        const hiddenSrc=imageBox.width==='0px'&&imageBox.height==='0px'&&!el.hasAttribute('data-arca-image-frame')&&arcaPhoto(el.getAttribute('src'));
+        const hiddenSrc=isStoredPhoto(el)&&arcaPhoto(el.getAttribute('src'));
+        if(hiddenSrc)el.removeAttribute('data-arca-image-frame');
         if(hiddenSrc){
           if(!hiddenPhotos.has(hiddenSrc))hiddenPhotos.set(hiddenSrc,[]);
           hiddenPhotos.get(hiddenSrc).push(rec);
         }
-        const zeroBorder=['Top','Right','Bottom','Left'].every(side=>imageBox['border'+side+'Width']==='0px');
-        const extraStyle=[...imageBox].some(prop=>prop!=='max-width'&&!/^border-(top|right|bottom|left)-(width|style|color)$/.test(prop)&&!prop.startsWith('border-image')) ||
-          (imageBox.borderImageSource&&!['none','initial'].includes(imageBox.borderImageSource));
-        if(!hiddenSrc&&!el.hasAttribute('data-arca-image-frame')&&(imageBox.maxWidth!=='100%'||!zeroBorder||extraStyle||el.hasAttribute('width')||el.hasAttribute('height')))
-          add(rec,'warn','붙여넣기에서 이미지 크기·모양이 달라질 수 있어요. img에는 max-width:100%;border:0;을 권장해요.');
+        if(!hiddenSrc){
+          const frame=el.getAttribute('data-arca-image-frame');
+          for(const axis of ['width','height']){
+            const raw=el.getAttribute(axis);
+            if(!raw)continue;
+            if(axis==='width'&&raw.includes('%'))add(rec,'warn','HTML width의 백분율은 사라질 수 있어요. CSS width에만 비율을 넣으세요.');
+            if(imageBox[axis]&&imageBox[axis]!==raw+'px')add(rec,'warn',axis+' 속성과 CSS 크기가 충돌해요. 같은 방향의 크기는 한 곳에만 지정하세요.');
+          }
+          if(!frame&&!imageBox.maxWidth)add(rec,'warn','사진에 max-width:100%를 권장해요. 일반 모드 붙여넣기에서는 크기와 모양이 달라질 수 있어요.');
+          if(imageBox.minWidth&&parseFloat(imageBox.minWidth)>0)add(rec,'warn','사진의 최소 너비가 모바일 안쪽 폭을 넘지 않는지 확인하세요.');
+          if(imageBox.aspectRatio&&imageBox.aspectRatio!=='auto'||imageBox.objectFit&&imageBox.objectFit!=='fill'||(imageBox.height&&imageBox.height!=='auto')||el.hasAttribute('height'))
+            add(rec,'warn','사진 비율과 고정 높이를 확인하세요. object-fit은 사라질 수 있어요. 정사각형은 바깥 액자에 적용하고 사진은 원본 비율로 두세요.');
+          if(el.hasAttribute('usemap')||el.hasAttribute('loading'))add(rec,'warn','사진의 usemap·loading은 저장 후 유지되지 않을 수 있어요.');
+          if(el.closest('summary'))add(rec,'warn','접기 제목의 사진을 누르면 확대될 수 있어요. 여닫는 방법을 글자로 남기세요.');
+          if(!frame&&(imageBox.margin||imageBox.padding))add(rec,'warn','사진의 여백은 바깥 액자에서 조절하는 편이 안전해요.');
+        }
         if(!el.getAttribute('src'))add(rec,'warn','이미지 주소가 비어 있어요.');
         if(!hiddenSrc&&!el.getAttribute('alt'))add(rec,'warn','이미지 대체 텍스트를 넣어주세요.');
         const expiry=expiryInfo(el.getAttribute('src')||'');
         if(expiry?.expired)add(rec,'warn','주소의 만료 시각이 지났어요. 원본 글에서 현재 이미지 주소를 다시 가져와 주세요. 실제 로딩 결과도 확인하세요.');
         else if(/[?&](expires|expire|token|signature)=/i.test(el.getAttribute('src')||''))add(rec,'warn','만료될 수 있는 이미지 주소예요. 게시 후 실제 주소를 확인하세요.');
       }
-      if(tag==='iframe'||tag==='video')add(rec,'warn',tag==='video'?'VIDEO는 재생 버튼으로 미리 들을 수 있어요. 외부 주소의 만료·접근 제한과 실제 게시 결과를 확인하세요.':'임베드는 미리보기에서 실행하지 않아요. 실제 게시 결과를 확인하세요.');
+      if(tag==='iframe')add(rec,'warn','임베드는 미리보기에서 실행하지 않아요. 실제 게시 결과를 확인하세요.');
       // Check authored values before CSS parsing drops unresolved tokens.
       const token=/\{[A-Z][A-Z0-9_]*\}/;
       const attrs=[...rec.el.attributes].filter(a=>a.name!==model.attr);
@@ -395,6 +492,9 @@
       if(attrs.some(a=>token.test(a.value))||(!el.closest('pre,code')&&token.test(ownText)))add(rec,'warn','치환되지 않은 디자인 토큰이 있어요.');
       if(tag==='a'){
         const href=(el.getAttribute('href')||'').trim();
+        if(!el.textContent.trim())add(rec,'warn','링크 안에 목적지를 알리는 글자를 넣으세요. 사진의 alt만으로는 저장 후 설명이 남지 않을 수 있어요.');
+        if(el.querySelector('details,summary,a,video[controls]'))add(rec,'warn','카드 안의 다른 링크나 조작부를 링크 밖으로 옮기세요.');
+        if(el.querySelector('img')&&el.parentElement?.style.padding&&!el.querySelector(':scope > div'))add(rec,'warn','카드 전체를 누르려면 안쪽 여백을 링크 안의 div에 주세요.');
         if(!href||href==='#'||/^https?:\/\/(?:www\.)?example\.(?:com|org|net)(?:[/?#]|$)/i.test(href))add(rec,'warn','링크 주소가 비어 있거나 예시 주소예요. 실제 주소로 바꿔주세요.');
       }
       if(tag==='table'){
@@ -432,8 +532,13 @@
       if(tag==='blockquote'&&el.hasAttribute('style')){add(rec,'warn','blockquote 스타일은 안쪽 div로 옮겨주세요. 게시용 출력에서 제외해요.');el.removeAttribute('style');}
       if(style.borderImageSource&&!/^(none|initial|inherit|unset)$/i.test(style.borderImageSource)&&style.borderRadius)add(rec,'warn','border-image와 border-radius의 조합을 확인하세요.');
       if(['table','tr','td','th'].includes(tag)&&!style.border)add(rec,'warn','표·셀의 기본 테두리가 나타날 수 있어요. border를 직접 지정하세요.');
-      if(['span','div'].includes(tag)&&!el.children.length&&el.textContent==='')add(rec,'warn','빈 장식 요소는 지워질 수 있어요. 공백(&nbsp;)을 넣어주세요.');
-      if(tag==='img'&&el.hasAttribute('data-arca-image-frame'))publishImageFrame(el);
+      if(['span','div'].includes(tag)&&!el.children.length&&el.textContent==='')add(rec,'warn',el.closest('span.user-select-all')?'복사 영역의 빈 장식은 배경으로 넣어주세요. 장식 공백도 복사될 수 있어요.':'빈 장식 요소는 지워질 수 있어요. 공백(&nbsp;)을 넣어주세요.');
+      if(el.style.display==='inline-block'&&el.style.width.endsWith('%')){
+        const prev=el.previousElementSibling;
+        if(prev?.style.display==='inline-block'&&prev.style.width.endsWith('%')&&parseFloat(prev.style.width)+parseFloat(el.style.width)>=99&&el.parentElement.style.fontSize!=='0px')
+          add(rec,'warn','두 칸 사이의 공백으로 앱에서 줄이 바뀔 수 있어요. inline-flex와 자식 min-width:0을 권장해요.');
+      }
+      if(tag==='img'&&el.hasAttribute('data-arca-image-frame'))publishPhoto(el);
       if(tag==='img')imageLimits.set(id,imageLimit(el));
       if(!el.getAttribute('style'))el.removeAttribute('style');
     }
@@ -483,7 +588,8 @@
         div.style.cssText+=';display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#171921;color:white;font:14px/1.5 sans-serif;overflow:hidden;padding:4px;';
         div.textContent=(el.getAttribute('src')||'').includes('youtube')?'▶ YouTube · 설정에서 재생 확인':'외부 영상';
       }else div.textContent='미디어 미리보기 · '+(el.getAttribute('src')||'주소 없음');el.replaceWith(div);}
-    for(const el of doc.querySelectorAll('video')){el.removeAttribute('autoplay');el.setAttribute('preload','none');el.setAttribute('controls','');el.setAttribute('playsinline','');}
+    for(const el of doc.querySelectorAll('video')){el.removeAttribute('autoplay');el.setAttribute('preload','none');if(mode!=='final')el.setAttribute('controls','');el.setAttribute('playsinline','');
+      if(el.hasAttribute('poster')){const poster=mediaUrl(el.getAttribute('poster'));if(poster)el.setAttribute('poster',poster);else el.removeAttribute('poster');}}
     for(const el of doc.querySelectorAll('*')) {
       for(const a of [...el.attributes])if(a.name.startsWith('on')||['action','formaction','srcdoc','srcset','ping'].includes(a.name))el.removeAttribute(a.name);
       if(['input','button','select','textarea'].includes(el.localName))el.setAttribute('disabled','');
@@ -513,7 +619,7 @@
     const csp="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net; frame-src 'none'; media-src https: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
     const headStyles=window.ArcaSite.preview(mode)+(window.ArcaVisual?.fontLinks||'')+(mode==='edit'?[...doc.head.querySelectorAll('style')].map(x=>x.outerHTML).join(''):'');
     const bodyAttrs=[...doc.body.attributes].map(a=>' '+a.name+'="'+escape(a.value)+'"').join('');
-    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:80px;min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:min(80px,100%);min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
   }
-  window.ArcaCore={VOID,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
+  window.ArcaCore={VOID,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
 })();

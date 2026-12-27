@@ -90,7 +90,7 @@
     $('noSelection').hidden=!!selected;$('inspector').hidden=!selected;
     $('singleElementActions').hidden=multi;$('innerHtmlSection').hidden=multi;
     $('duplicateFold').hidden=multi||!selected?.el?.closest('details');
-    $('mobileImageActions').hidden=multi||!(selected?.tag==='img'&&selected.el?.getAttribute('src'));
+    $('mobileImageActions').hidden=multi||C.isStoredPhoto(selected?.el)||!(selected?.tag==='img'&&selected.el?.getAttribute('src'));
     if(!selected){$('selectionPath').textContent='미리보기에서 고칠 부분을 선택하세요';$('selectionLine').textContent='';return;}
     const path=[];let r=selected;while(r){path.unshift(r.tag);r=model.byId.get(r.parentId);}
     $('selectionPath').textContent=multi?`${selectedIds.size}개 요소 선택 · 글자 모양·색상 변경`:path.join(' › ');$('selectionLine').textContent=multi?'Ctrl+클릭으로 추가·해제 · Esc 전체 해제':`${model.lineAt(selected.start)}–${model.lineAt(selected.end)}줄 선택`;
@@ -104,7 +104,7 @@
     designHandles.hide();
     if(frameReady&&renderedModel&&frame.contentDocument)previewView={model:renderedModel,details:C.captureDetails(renderedModel,frame.contentDocument)};
     const details=C.restoreDetails(previewView?.model,model,previewView?.details);
-    frameReady=false;
+    frameObserver?.disconnect();frameReady=false;
     const version=++frameVersion;frameScrollRestore={top:$('canvasArea').scrollTop,left:$('canvasArea').scrollLeft};
     frame.onload=()=>{if(version!==frameVersion)return;bindFrame(details);};
     frame.srcdoc=C.previewHtml(model,analysis,mode,dark,localData);
@@ -185,7 +185,7 @@
         if(width===360)checkMobileOverflow(doc);
       });
     };
-    frameObserver?.disconnect();frameObserver=new ResizeObserver(checkLayout);frameObserver.observe(doc.body);
+    frameObserver?.disconnect();frameObserver=new doc.defaultView.ResizeObserver(checkLayout);frameObserver.observe(doc.body);
     doc.addEventListener('load',checkLayout,true);doc.addEventListener('toggle',checkLayout,true);
     doc.fonts.ready.then(checkLayout);
     checkLayout();
@@ -266,6 +266,7 @@
   }
   function deleteSelectedImage(){
     $('imageMenu').hidden=true;flush();if(selectedIds.size!==1||selected?.tag!=='img'||!selected.el.getAttribute('src'))return;
+    if(C.isStoredPhoto(selected.el)){toast('보관용 원본은 연결된 배경과 함께 관리하세요.');return;}
     backup('칸의 이미지 삭제 전');const change=C.clearImage(model,selected);
     commit(change.source,'이미지 삭제 · 칸 유지 · Ctrl Z로 되돌리기','command',change.offset);toast('이미지만 삭제했어요. 칸은 그대로예요.');
   }
@@ -348,6 +349,10 @@
     backup(message+' 전');commit(next,message,'command',r.start,0,selectionState());
   }
   function noteEdit(r,text){
+    if(r.el.hasAttribute('data-arca-caption')){
+      const tag=C.openingWith(r,{'data-arca-caption':'manual'});
+      return C.patch(source,r.start,r.closeStart,tag+text);
+    }
     const group=r.el.closest('[data-arca-pair="hint"]');
     const pair=group?[...group.querySelectorAll(':scope > span.user-recent > span.emoticon.blur, :scope > details > div')]:[];
     const targets=pair.length===2&&pair.includes(r.el)&&pair.every(n=>!n.children.length&&n.textContent===r.el.textContent)
@@ -359,6 +364,10 @@
     const expanded=new Map([...$('inspectorFields').querySelectorAll('details')].map(section=>[section.querySelector('summary')?.textContent,section.open]));
     if(selectedIds.size>1){renderBatchInspector();return;}
     $('selectedTag').textContent='<'+tag+'>';$('selectedLabel').textContent=C.label(selected);
+    if(C.isStoredPhoto(el)){
+      $('inspectorFields').innerHTML='<p class="field-help">배경에 연결된 보관용 원본입니다. 주소를 변경하려면 원본 코드에서 배경과 img의 주소를 함께 바꾸세요.</p>';
+      $('innerHtml').value='';$('innerHtml').disabled=true;$('applyInner').disabled=true;return;
+    }
     const live=frameReady&&renderedModel===model?frame.contentDocument.querySelector(`[${model.attr}="${selected.id}"]`):null;
     let html=(D.kind(el)?D.panel(selected,live)+L.panel():L.panel()+D.panel(selected,live))+window.ArcaVisual.spacing(selected,model,live)+window.ArcaVisual.fontPanel(selected,live);
     const note=(el.matches('p[data-arca-note]')||el.matches('span.user-select-all')||el.matches('span.user-select-all > span,span.user-select-all > details > div'))&&[...el.childNodes].every(n=>n.nodeType===3||n.localName==='br');
@@ -368,11 +377,16 @@
     }else if(!C.VOID.has(tag)&&!['video','iframe'].includes(tag)&&!el.hasAttribute('data-arca-board')&&!D.kind(el)&&el.children.length===0)html=`<label class="field">내용<textarea id="textValue" data-text="true" rows="3">${e(el.textContent)}</textarea><span class="field-help">입력하면 코드와 미리보기에 바로 반영돼요.</span></label>${['▶','◀','▲','▼'].includes(el.textContent.trim())?'<div class="design-buttons">'+['◀','▲','▼','▶'].map(x=>`<button type="button" data-symbol="${x}" aria-label="삼각형 ${x} 방향">${x}</button>`).join('')+'</div>':''}`+html;
     else if(!C.VOID.has(tag))html+='<p class="muted">안쪽 글자를 바꾸려면 해당 문장을 선택하세요.<br>이 요소 전체는 아래 ‘내부 HTML’에서 편집해요.</p>';
     if(tag==='img')html+=`<div class="inspector-image"><img id="selectedImageThumb" alt="선택 이미지 미리보기"><span id="selectedImageState" class="muted">주소를 확인하는 중…</span><button id="enlargeSelectedImage" class="wide">이미지 크게 보기</button></div>`+(A.idOf(el.getAttribute('src'))?field('게시용 주소','data-arca-publish',el.getAttribute('data-arca-publish'),'text','원본으로 미리봐요. 이 주소는 게시용 HTML에 들어가요.'):field('이미지 주소','src',el.getAttribute('src'),'text','https:// 또는 //로 시작하는 이미지 주소를 넣어주세요.'))+field('이미지 설명','alt',el.getAttribute('alt'));
+    if(tag==='img'&&!C.isStoredPhoto(el)&&!el.hasAttribute('data-arca-item')){
+      const legacy=el.getAttribute('data-arca-image-frame')==='paste'||(el.getAttribute('data-arca-image-frame')==='true'&&st.objectFit==='cover'&&st.borderRadius==='50%');
+      html+='<label class="field">사진 내보내기<select data-attr="data-arca-image-frame"><option value="html">HTML 모드 · 사진 장식 유지</option><option value="paste" '+(legacy?'selected':'')+'>일반 붙여넣기 · 액자로 옮기기</option></select><span class="field-help">HTML 모드에서는 사진에 모서리와 그림자를 유지해요. 원본 비율을 바꾸는 자르기는 편집 미리보기 전용이에요.</span></label>';
+    }
     if(tag==='a')html+=field('링크 주소','href',el.getAttribute('href'),'text')+`<label class="check-row"><input type="checkbox" data-check="target" ${el.target==='_blank'?'checked':''}>새 탭에서 열기</label>`;
     if((tag==='video'||tag==='iframe')&&!media.clipFor(el))html=field('미디어 주소','src',el.getAttribute('src'),'url')+html;
-    if(tag==='video'&&!media.clipFor(el))html+=`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">미리보기의 재생바를 눌러 재생해요. 주소가 만료되거나 접근이 제한되면 새 주소로 바꿔 주세요.</p>`;
+    if(tag==='video'&&!media.clipFor(el))html+=field('대표 이미지 주소','poster',el.getAttribute('poster'),'text')+
+      '<label class="check-row"><input type="checkbox" data-media-flag="controls" '+(el.hasAttribute('controls')?'checked':'')+'>재생 조작부 표시</label>'+`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">같은 글에 업로드한 영상의 전체 주소를 넣고 재생 조작부를 유지하세요. 저장 후 시작·반복·포스터를 확인하세요.</p>`;
     if(tag==='details')html+=`<label class="check-row"><input type="checkbox" data-check="open" ${el.hasAttribute('open')?'checked':''}>원본에서 펼쳐 놓기</label><p class="field-help">게시 후에는 닫힌 상태로 시작할 수 있어요.</p>`;
-    html+=`<details open class="inspector-section"><summary>글자 · 색상</summary><div class="field-row">${styleField('글자 크기','font-size',st.fontSize,'15px')}${styleField('줄 간격','line-height',st.lineHeight,'1.8')}</div><div class="field-row"><label class="field">정렬<select data-style="text-align"><option value="">상속</option>${['left','center','right','justify'].map((x,i)=>`<option value="${x}" ${st.textAlign===x?'selected':''}>${['왼쪽','가운데','오른쪽','양쪽'][i]}</option>`).join('')}</select></label>${styleField('글자 두께','font-weight',st.fontWeight,'400 / 700')}</div>${colorField('글자색','color',st.color)}${colorField('배경색','background-color',st.backgroundColor)}${styleField('배경 · 그라데이션','background',st.background,'linear-gradient(…)')}<div class="swatches" aria-label="추천 배경색">${['#8888CC','#DDAACC','#CCAA88','#BB6688'].map(c=>`<button style="background:${c}" data-swatch="${c}" title="배경색 ${c}" aria-label="배경색 ${c}"></button>`).join('')}</div></details>`;
+    html+=`<details open class="inspector-section"><summary>글자 · 색상</summary><div class="field-row">${styleField('글자 크기','font-size',st.fontSize,'15px')}${styleField('줄 간격','line-height',st.lineHeight,'1.8')}</div><div class="field-row"><label class="field">정렬<select data-style="text-align"><option value="">상속</option>${['left','center','right','justify'].map((x,i)=>`<option value="${x}" ${st.textAlign===x?'selected':''}>${['왼쪽','가운데','오른쪽','양쪽'][i]}</option>`).join('')}</select></label>${styleField('글자 두께','font-weight',st.fontWeight,'400 / 700')}</div>${colorField('글자색','color',window.ArcaDark.inkColor(el)||st.color)}${colorField('배경색','background-color',st.backgroundColor)}${styleField('배경 · 그라데이션','background',st.background,'linear-gradient(…)')}<div class="swatches" aria-label="추천 배경색">${['#8888CC','#DDAACC','#CCAA88','#BB6688'].map(c=>`<button style="background:${c}" data-swatch="${c}" title="배경색 ${c}" aria-label="배경색 ${c}"></button>`).join('')}</div></details>`;
     html+=`<details open class="inspector-section"><summary>크기 · 여백</summary><div class="field-row">${styleField('너비','width',st.width,'100%')}${styleField('최대 너비','max-width',st.maxWidth,'900px')}${styleField('높이','height',st.height,'auto')}${styleField('둥근 모서리','border-radius',st.borderRadius,'8px')}</div>${styleField('안쪽 여백','padding',st.padding,'20px / 20px 24px')}${styleField('바깥 여백','margin',st.margin,'20px 24px')}${styleField('테두리','border',st.border,'1px solid #000000')}${styleField('그림자','box-shadow',st.boxShadow,'0 4px 16px rgba(0,0,0,0.1)')}</details>`;
     if(['td','th'].includes(tag))html+=`<div class="field-row">${field('가로 칸 수','colspan',el.getAttribute('colspan'),'number')}${field('세로 칸 수','rowspan',el.getAttribute('rowspan'),'number')}</div>`;
     // Keep the common text controls above geometry and advanced CSS fields.
@@ -399,7 +413,7 @@
     const records=selectedRecords();
     $('selectedTag').textContent=records.length+'개 선택';$('selectedLabel').textContent='글씨체 · 크기 · 간격 · 색상 변경';
     const fields=[['글자색','color'],['배경색','background-color']].map(([label,prop])=>{
-      const values=records.map(r=>r.el.style.getPropertyValue(prop)),mixed=new Set(values).size>1;
+      const values=records.map(r=>(prop==='color'&&window.ArcaDark.inkColor(r.el))||r.el.style.getPropertyValue(prop)),mixed=new Set(values).size>1;
       return colorField(label,prop,mixed?'':values[0]).replace('placeholder="#000000 / transparent"',`placeholder="${mixed?'서로 다른 색상':'#000000 / transparent'}"`);
     }).join('');
     $('inspectorFields').innerHTML=`<p class="muted">선택한 ${records.length}개 요소에 함께 적용해요.<br>Ctrl+클릭으로 추가·해제할 수 있어요. Mac은 ⌘+클릭.</p><details open class="inspector-section"><summary>색상 일괄 변경</summary>${fields}<div class="swatches" aria-label="추천 배경색">${['#8888CC','#DDAACC','#CCAA88','#BB6688'].map(c=>`<button style="background:${c}" data-swatch="${c}" title="배경색 ${c}" aria-label="배경색 ${c}"></button>`).join('')}</div></details><button id="clearSelection" class="wide">선택 모두 해제</button>`;
@@ -437,15 +451,26 @@
     const records=descendants?model.records.filter(r=>r.el&&roots.some(root=>root.el===r.el||root.el.contains(r.el))):roots;
     editVisualStyles(records,properties,`${roots.length}개 요소 · 글자 모양 일괄 변경`,'command',0);
   }
+  function setVisualProperties(rec,clone,properties){
+    for(const [prop,value] of Object.entries(window.ArcaDark.adaptStyles(rec.el,properties))){
+      if(value)clone.style.setProperty(prop,value,clone.style.getPropertyPriority(prop));
+      else clone.style.removeProperty(prop);
+      if(rec.tag==='img'&&(prop==='width'||prop==='height'))clone.removeAttribute(prop);
+    }
+  }
   function editVisualStyles(records,properties,message,kind,delay=100){
     const edits=[];
     for(const r of records){
+      if(C.isStoredPhoto(r.el))continue;
       const el=r.el.cloneNode(false);
-      for(const [prop,value] of Object.entries(L.adaptStyles(r,properties)))el.style.setProperty(prop,value,el.style.getPropertyPriority(prop));
+      setVisualProperties(r,el,L.adaptStyles(r,properties));
       const frameEdit=r.tag==='img'&&Object.keys(properties).some(isImageFrameStyle);
-      if(el.getAttribute('style')!==r.el.getAttribute('style')||(frameEdit&&!r.el.hasAttribute('data-arca-image-frame'))){
+      if(el.getAttribute('style')!==r.el.getAttribute('style')||el.getAttribute('width')!==r.el.getAttribute('width')||el.getAttribute('height')!==r.el.getAttribute('height')||(frameEdit&&!r.el.hasAttribute('data-arca-image-frame'))){
         const attrs={style:el.getAttribute('style')};
-        if(frameEdit)attrs['data-arca-image-frame']='true';
+        if(frameEdit){
+          attrs['data-arca-image-frame']=r.el.getAttribute('data-arca-image-frame')||'true';
+          for(const axis of ['width','height'])if(axis in properties)attrs[axis]=null;
+        }
         edits.push({r,html:C.openingWith(r,attrs)});
       }
     }
@@ -511,7 +536,7 @@
     editVisualStyles([selected],styles,message,'command',0);
   }
   function duplicateRecord(r){
-    if(!r||!C.canPlace(model,{tag:r.tag,start:-2,end:-1},r,'after')){toast('이 요소만 복제할 수 없는 위치예요. 상위 구역을 선택해 주세요.');return;}
+    if(!r||!C.canPlace(model,{tag:r.tag,el:r.el,start:-2,end:-1},r,'after')){toast('이 요소만 복제할 수 없는 위치예요. 상위 구역을 선택해 주세요.');return;}
     const end=D.duplicateEnd(source,r);
     if(end===null){toast('접기의 닫는 태그 </details>를 먼저 확인해 주세요.');return;}
     const clone=r.el.cloneNode(true),nodes=[clone,...clone.querySelectorAll('*')];
@@ -554,10 +579,10 @@
     const records=selectedRecords(),selection=selectionState(),edits=[];
     for(const r of records){
       const el=r.el.cloneNode(false),before=el.getAttribute('style');
-      const set=p=>value?el.style.setProperty(p,value,el.style.getPropertyPriority(p)):el.style.removeProperty(p);
-      set(prop);
-      // Mosaic HTML can explicitly override color with text-fill on the same element.
-      if(prop==='color'&&el.style.getPropertyValue('-webkit-text-fill-color'))set('-webkit-text-fill-color');
+      setVisualProperties(r,el,{[prop]:value});
+      if(prop==='color'&&el.style.getPropertyValue('-webkit-text-fill-color')){
+        el.style.setProperty('-webkit-text-fill-color',el.style.color,el.style.getPropertyPriority('-webkit-text-fill-color'));
+      }
       if(el.getAttribute('style')!==before)edits.push({r,html:C.openingWith(r,{style:el.getAttribute('style')||null})});
     }
     if(!edits.length)return;
@@ -634,9 +659,23 @@
       next=noteEdit(r,input.dataset.text==='note'?text.replace(/\r?\n/g,'<br>'):text);commit(next,`${r.tag} 내용 변경`,'text:'+r.start,r.start,120);return;}
     if(input.dataset.attr)attrs[input.dataset.attr]=input.value;
     if(input.dataset.check){const a=input.dataset.check;attrs[a]=input.checked?(a==='target'?'_blank':'open'):null;}
-    if(input.dataset.style){const prop=input.dataset.style,el=r.el.cloneNode(false);if(input.value.trim()){el.style.setProperty(prop,input.value.trim());if(!el.style.getPropertyValue(prop)){toast('CSS 값을 확인해 주세요. 크기에는 px 또는 %가 필요해요.');return;}}else el.style.removeProperty(prop);attrs.style=el.getAttribute('style')||null;}
-    if(r.tag==='img'&&input.dataset.style&&isImageFrameStyle(input.dataset.style))attrs['data-arca-image-frame']='true';
-    next=C.patch(source,r.start,r.openEnd,C.openingWith(r,attrs));commit(next,`${r.tag} · ${input.dataset.style||input.dataset.attr||input.dataset.check} 변경`,'property:'+r.start,r.start,100);
+    if(input.dataset.style){
+      const prop=input.dataset.style,value=input.value.trim(),el=r.el.cloneNode(false);
+      if(value&&!CSS.supports(prop,value)){toast('CSS 값을 확인해 주세요. 크기에는 px 또는 %가 필요해요.');return;}
+      setVisualProperties(r,el,{[prop]:value});
+      attrs.style=el.getAttribute('style')||null;
+      if(r.tag==='img'&&isImageFrameStyle(prop)){
+        attrs['data-arca-image-frame']=r.el.getAttribute('data-arca-image-frame')||'true';
+        if(['width','height'].includes(prop))attrs[prop]=null;
+      }
+    }
+    if(r.tag==='img'&&['src','data-arca-publish'].includes(input.dataset.attr)&&r.el.getAttribute(input.dataset.attr)!==input.value){
+      attrs['data-originalurl']=null;attrs.srcset=null;
+    }
+    const edits=[{start:r.start,end:r.openEnd,html:C.openingWith(r,attrs)}];
+    if(r.tag==='img'&&'alt' in attrs)edits.push(C.captionEdit(model,r,attrs.alt));
+    const update=C.applyImageEdits(model,edits,r.start);
+    commit(update.source,`${r.tag} · ${input.dataset.style||input.dataset.attr||input.dataset.check} 변경`,'property:'+r.id,update.offset,edits[1]?0:100);
   }
   function isImageFrameStyle(prop){return /^(?:text-align|display|box-shadow|width|max-width|height|aspect-ratio|object-fit|object-position|(?:border|margin|padding)(?:-.+)?)$/.test(prop);}
   function renderIssues(){
@@ -645,7 +684,7 @@
   }
   function setLeft(which){document.querySelectorAll('[data-left]').forEach(x=>{const on=x.dataset.left===which;x.classList.toggle('active',on);x.setAttribute('aria-selected',on);});$('treePanel').hidden=which!=='tree';$('libraryPanel').hidden=which!=='library';}
   function setRight(which){document.querySelectorAll('[data-right]').forEach(x=>{const on=x.dataset.right===which;x.classList.toggle('active',on);x.setAttribute('aria-selected',on);});$('propertiesPanel').hidden=which!=='properties';$('issuesPanel').hidden=which!=='issues';}
-  function addHtml(html){flush();const mini=C.parse(html),root=mini.records.find(r=>r.el&&r.el.parentElement===mini.doc.body);if(root&&!C.canPlace(model,{tag:root.tag,start:-2,end:-1},selected,$('insertPosition').value)){toast('표·목록 구조에 맞는 위치를 선택해 주세요. 상위 구역을 선택하면 넣을 수 있어요.');return;}
+  function addHtml(html){flush();const mini=C.parse(html),root=mini.records.find(r=>r.el&&r.el.parentElement===mini.doc.body);if(root&&!C.canPlace(model,{tag:root.tag,el:root.el,start:-2,end:-1},selected,$('insertPosition').value)){toast('표·목록·링크 구조에 맞는 위치를 선택해 주세요. 상위 구역을 선택하면 넣을 수 있어요.');return false;}
     const point=C.insertionPoint(model,selected,$('insertPosition').value),block='\n'+html+'\n';commit(C.patch(source,point,point,block),'블록 추가','command',point+1);setRight('properties');highlight(true);}
   function performMove(from,to,position,drop=false){flush();const moving=model.byId.get(from),target=model.byId.get(to);if(!moving||!target||from===to)return;try{const slots=drop&&moving.tag==='img'&&moving.el.getAttribute('src')&&C.imageTarget(model,target);const change=slots?C.swapImages(model,moving,target):C.move(model,moving,target,position);commit(change.source,slots?'이미지 칸 이동 · 채워진 칸끼리는 교환':`${moving.tag} 위치 이동`,'command',change.offset);highlight(true);}catch(err){toast(err.message);}}
   function isTextInput(target){return !!target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');}
@@ -681,6 +720,9 @@
     flush();if(type==='music'){musicDialog();return;}
     if(type==='video'){videoDialog();return;}
     if(type==='photoBackground'){photoDialog();return;}
+    if(window.ArcaPhotoBlocks.kinds.has(type)){
+      window.ArcaPhotoBlocks.open(type,{showModal,closeModal,insert:addHtml,palette:$('palette').value});return;
+    }
     if(type==='circleImage')toast('원형 자르기는 편집 미리보기용이에요. 게시용 사진은 원본 비율로 표시돼요.');
     const html=B.make(type,$('palette').value);
     if(!html.includes('data-arca-board')&&L.insert(html)){setRight('properties');return;}
@@ -688,24 +730,24 @@
   }
   function photoDialog(){
     showModal('사진 배경 추가',`<p>같은 게시글에 올린 사진의 HTML에서 src 주소를 끝까지 복사하세요. 배경을 유지할 숨김 이미지도 함께 넣어요.</p>
-      <label class="field">아카라이브 사진 주소<input id="photoUrl" placeholder="//ac.arca.live/…?expires=…&amp;key=…" autocomplete="off" spellcheck="false"></label>
+      <label class="field">아카라이브 사진 주소 또는 img 태그<input id="photoUrl" placeholder="//ac.arca.live/…?expires=…&amp;key=…" autocomplete="off" spellcheck="false"></label>
       <label class="field">사진 위 제목<input id="photoTitle" value="사진 위 제목" maxlength="160"></label>
       <p id="photoNotice" class="muted" role="status">같은 글에 올린 사진인지는 직접 확인해 주세요. 주소가 만료되면 사진이 보이지 않을 수 있어요.</p>
       <div class="modal-actions"><button type="button" id="insertPhoto" class="primary">사진 배경 넣기</button></div>`);
     $('insertPhoto').onclick=()=>{
-      const src=C.arcaPhoto($('photoUrl').value.replace(/&amp;/gi,'&'));
-      if(!src){
+      let image;
+      try{image=window.ArcaPhotoBlocks.read($('photoUrl').value,true);}catch{
         $('photoNotice').textContent='ac.arca.live 사진 주소를 expires와 key까지 넣어주세요.';
         $('photoUrl').focus();return;
       }
-      const url=e(src),title=e($('photoTitle').value.trim())||'&nbsp;';
+      const url=e(image.url),title=e($('photoTitle').value.trim())||'&nbsp;';
       const html=`<div style="max-width:860px;margin:0 auto;background:url('${url}') 50% 50% / cover no-repeat;">
   <div style="padding:220px 20px 32px;text-align:center;background:linear-gradient(to top,rgba(20,18,30,0.92),rgba(20,18,30,0.62) 32%,transparent 80%);">
     <div style="font-size:22px;font-weight:700;color:#fff;">${title}</div>
   </div>
-  <div style="font-size:0;line-height:0;"><img src="${url}" alt="" style="width:0px;height:0px;"></div>
+  <div style="font-size:0;line-height:0;">${window.ArcaPhotoBlocks.photo(image,'','width:0px;height:0px;')}</div>
 </div>`;
-      closeModal();addHtml(html);
+      if(addHtml(html)!==false)closeModal();
     };
   }
   const media=window.ArcaMedia;
@@ -730,10 +772,10 @@
   function musicDialog(){
     showModal('음악 추가','<p>음악이 담긴 HTTPS MP4 주소를 넣어 주세요. 영상 화면이 필요하면 동영상 버튼을 사용하세요.</p><label class="field">MP4 주소<input id="musicUrl" type="url" placeholder="https://…/음악.mp4"></label><label class="field">곡 제목<input id="musicTitle" value="나의 사운드트랙" maxlength="160"></label><label class="check-row"><input id="musicLoop" type="checkbox" checked>반복 재생</label><p id="musicError" role="alert"></p><div class="modal-actions"><button type="button" id="insertMusic" class="primary">음악 넣기</button></div>');
     $('insertMusic').onclick=()=>{
-      const url=media.https($('musicUrl').value);
+      const raw=$('musicUrl').value.trim().replace(/&amp;/gi,'&'),url=media.https(raw);
       if(!url){$('musicError').textContent='신뢰하는 HTTPS MP4 주소를 입력해 주세요.';return;}
       if(media.youtubeHost(new URL(url).hostname)){$('musicError').textContent='유튜브 링크는 동영상 버튼에서 넣어 주세요.';return;}
-      const html=window.ArcaLayout.music(url,$('musicTitle').value,$('musicLoop').checked,true);
+      const html=window.ArcaLayout.music(raw,$('musicTitle').value,$('musicLoop').checked,true);
       closeModal();if(!L.insert(html))addHtml(html);setRight('properties');
     };
   }
@@ -758,7 +800,7 @@
     showModal('HTML 불러오기','<p>기존 HTML을 그대로 붙여넣으세요. 현재 문서는 교체 전에 백업돼요.</p><button id="chooseHtml" class="drop-file">＋ HTML 파일 선택</button><textarea id="importValue" class="modal-code" aria-label="불러올 HTML" spellcheck="false" placeholder="&lt;div style=…&gt;…&lt;/div&gt;"></textarea><div class="modal-actions"><button id="importAppend">선택 위치에 추가</button><button id="importReplace" class="primary">문서로 불러오기</button></div>');
     $('chooseHtml').onclick=()=>readFile('.html,.htm,.txt',(text,name)=>{$('importValue').value=text;importName=name.replace(/\.[^.]+$/,'');});
     $('importReplace').onclick=()=>{const val=$('importValue').value;if(!val.trim()){toast('HTML을 먼저 넣어주세요.');return;}replaceDocument(val,importName,'HTML 불러오기 전');};
-    $('importAppend').onclick=()=>{const val=$('importValue').value;if(!val.trim())return;closeModal();addHtml(val);};
+    $('importAppend').onclick=()=>{const val=$('importValue').value;if(!val.trim())return;if(addHtml(val)!==false)closeModal();};
   }
   function exportDialog(){flush();
     const unresolved=model.records.filter(r=>r.el&&['video','iframe'].includes(r.tag)&&!media.https(r.el.getAttribute('src')));
@@ -773,10 +815,10 @@
     }
     const missing=model.records.filter(r=>r.tag==='img'&&A.idOf(r.el?.getAttribute('src'))&&(!C.normalizeUrl(r.el.getAttribute('data-arca-publish'))||!C.safeUrl(r.el.getAttribute('data-arca-publish'),'media')));
     if(missing.length){showModal('게시용 주소 연결이 필요해요',`<p><strong>${missing.length}개 이미지</strong>에 게시용 주소가 없거나 올바르지 않아요. 배치는 보존돼 있어요.</p><div class="modal-actions"><button id="connectBeforeExport" class="primary">원본 이미지 · 주소 연결</button></div>`);$('connectBeforeExport').onclick=localImagesDialog;return;}
-    const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨|사라|바뀔 수|바꿔 출력/.test(x.message));
+    const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨|사라|바뀔 수|바꿔 출력|controls|투명 글자|충돌|목적지|조작부/.test(x.message));
     const joiners=analysis.issues.filter(issue=>issue.kind==='zwj');
     showModal('게시용 HTML 내보내기',`<p><strong>편집 중인 원본은 유지해요.</strong> 아래 결과만 아카라이브에 붙여넣으세요.</p><div class="export-summary">차단 ${analysis.errors}건 · 주의 ${analysis.warnings}건${changes.length?'<ul>'+changes.slice(0,30).map(x=>'<li>'+e(x.message)+'</li>').join('')+'</ul>':'<br>가이드 기준 차단 요소를 찾지 못했어요.'}</div><textarea id="exportValue" class="modal-code output" readonly aria-label="게시용 HTML"></textarea><p class="muted" style="margin-top:12px">게시 후 실제 모양을 확인해 주세요. ‘프로젝트 저장’은 나중에 이어서 편집할 원본을 보관해요.</p><div class="modal-actions"><button id="exportDownload">HTML 파일 저장</button><button id="exportCopy" class="primary">게시용 HTML 복사</button></div>`);
-    $('exportValue').insertAdjacentHTML('beforebegin','<label class="check-row"><input id="exportProtectColors" type="checkbox">색상 보호(시험) · 원본은 유지</label><p id="protectStatus" class="muted">밝은 단색 배경을 같은 색 그라데이션으로 바꿔요. 아카 저장·재접속 검증 전인 보정입니다.</p>');
+    $('exportValue').insertAdjacentHTML('beforebegin','<label class="check-row"><input id="exportProtectColors" type="checkbox">색상 보호(시험) · 원본은 유지</label><p id="protectStatus" class="muted">밝은 종이 위의 본문은 투명 글자와 같은 위치의 그림자로 보호해요. 접기 제목과 링크는 직접 확인하세요.</p>');
     $('exportProtectColors').checked=protectColors;
     if(joiners.length){
       const notice=document.createElement('p');
@@ -797,7 +839,7 @@
         const result=enabled?await window.ArcaDark.exportProtected(analysis.html):{html:analysis.html};
         if(current!==request||!output.isConnected)return;
         output.value=result.html;
-        status.textContent=enabled?`밝은 배경 ${result.surfaces}개 · 글자 보호 ${result.colors}개 보정. 아카 저장·재접속 검증 전입니다.`:'보호 꺼짐 · 기존 게시용 HTML을 그대로 내보내요.';
+        status.textContent=enabled?`밝은 배경 ${result.surfaces}개 · 글자 보호 ${result.colors}개 보정. 저장 후 앱과 웹 양쪽 테마에서 확인하세요.`:'보호 꺼짐 · 기존 게시용 HTML을 그대로 내보내요.';
         copyButton.disabled=downloadButton.disabled=false;
       }catch(error){if(current===request&&output.isConnected){output.value='';status.textContent=error.message+' 보호를 끄고 다시 확인하세요.';}}
     };
@@ -826,7 +868,7 @@
         for(const item of items)assets.set(item.id,item);
         const start=ids.length;
         const html=items.map((a,i)=>`<p style="margin:16px 0;"><img src="${A.PREFIX+a.id}" alt="이미지 ${start+i+1}" style="${C.imageStyle}"></p>`).join('\n');
-        closeModal();addHtml(html);
+        if(addHtml(html)!==false)closeModal();
         if(!durable)toast('자동 보관 공간이 부족해요. 원본 보존을 위해 프로젝트를 저장하세요.');else toast('원본 이미지를 넣었어요. 배치 후 이 창에서 게시용 주소를 연결하세요.');
       }catch(err){$('localImageNotice').textContent=err.message;input.disabled=false;}
     };
@@ -864,10 +906,19 @@
     };
     $('matchPublishOrder').onclick=()=>{ids.forEach((_,i)=>{inputAt(i).value=candidates[i].url;describe(i);});$('publishCandidatesState').textContent='업로드 순서대로 채웠어요. 아래 연결을 확인한 뒤 적용하세요.';};
     $('applyPublishUrls').onclick=()=>{
-      const urls=ids.map((_,i)=>C.normalizeUrl(inputAt(i).value));
+      const urls=ids.map((_,i)=>inputAt(i).value.trim());
       if(urls.some(url=>url&&!C.safeUrl(url,'media'))){toast('지원하지 않는 주소가 있어요. HTTP(S) 주소로 바꿔주세요.');return;}
       backup('이미지 주소 연결 전');let next=source;
-      for(const r of [...records].reverse()){const i=ids.indexOf(A.idOf(r.el.getAttribute('src')));next=C.patch(next,r.start,r.openEnd,C.openingWith(r,{'data-arca-publish':urls[i]||null}));}
+      for(const r of [...records].reverse()){
+        const url=urls[ids.indexOf(A.idOf(r.el.getAttribute('src')))];
+        const item=candidates.find(c=>c.valid&&c.url===url);
+        const attrs={'data-arca-publish':url||null};
+        if(item||url!==r.el.getAttribute('data-arca-publish')){
+          attrs.class=item?.className||null;
+          attrs['data-originalurl']=item?.originalUrl||null;
+        }
+        next=C.patch(next,r.start,r.openEnd,C.openingWith(r,attrs));
+      }
       commit(next,'원본 이미지의 게시용 주소 연결','command',selected?.start??0);closeModal();toast('주소를 연결했어요. 이미지 배치는 그대로예요.');
     };
   }
@@ -885,20 +936,20 @@
         const i=Number(thumb.dataset.imageThumb),item=candidates[i],state=$('imageReviewGrid').querySelector(`[data-image-state="${i}"]`);thumb.referrerPolicy='no-referrer';
         thumb.onload=()=>{state.textContent=`불러옴 · ${thumb.naturalWidth} × ${thumb.naturalHeight}px`;state.dataset.state='loaded';};
         thumb.onerror=()=>{thumb.hidden=true;state.textContent='불러오지 못함 · 주소/만료/접근 확인';state.dataset.state='failed';};
-        if(item.valid)thumb.src=item.url;else thumb.hidden=true;
+        if(item.valid)thumb.src=C.normalizeUrl(item.url);else thumb.hidden=true;
       }
       $('imageLargePreview').hidden=true;$('selectAllImages').disabled=!candidates.some(x=>x.valid);updateCount();
       if(!candidates.length)$('imageImportNotices').textContent='이미지 주소를 찾지 못했어요. img 태그 또는 src 주소를 붙여넣어 주세요.';
     };
     $('imageReviewGrid').onchange=ev=>{if(ev.target.matches('[data-image-check]')){candidates[Number(ev.target.dataset.imageCheck)].checked=ev.target.checked;updateCount();}};
-    $('imageReviewGrid').onclick=ev=>{const button=ev.target.closest('[data-image-enlarge]');if(!button)return;const i=Number(button.dataset.imageEnlarge),item=candidates[i];if(!item.valid)return;const img=$('importLargeImage'),status=$('importLargeState');$('imageLargePreview').hidden=false;$('imageLargeLabel').textContent=`이미지 ${i+1}`;status.textContent='불러오는 중…';img.referrerPolicy='no-referrer';img.onload=()=>status.textContent=`${img.naturalWidth} × ${img.naturalHeight}px`;img.onerror=()=>status.textContent='불러오지 못했어요. 만료·접근 제한·주소를 확인해 주세요.';img.src=item.url;$('imageLargePreview').scrollIntoView({block:'nearest'});};
+    $('imageReviewGrid').onclick=ev=>{const button=ev.target.closest('[data-image-enlarge]');if(!button)return;const i=Number(button.dataset.imageEnlarge),item=candidates[i];if(!item.valid)return;const img=$('importLargeImage'),status=$('importLargeState');$('imageLargePreview').hidden=false;$('imageLargeLabel').textContent=`이미지 ${i+1}`;status.textContent='불러오는 중…';img.referrerPolicy='no-referrer';img.onload=()=>status.textContent=`${img.naturalWidth} × ${img.naturalHeight}px`;img.onerror=()=>status.textContent='불러오지 못했어요. 만료·접근 제한·주소를 확인해 주세요.';img.src=C.normalizeUrl(item.url);$('imageLargePreview').scrollIntoView({block:'nearest'});};
     $('closeImageLarge').onclick=()=>$('imageLargePreview').hidden=true;
     $('selectAllImages').onclick=()=>{const all=candidates.filter(x=>x.valid).every(x=>x.checked);for(const x of candidates)x.checked=x.valid&&!all;for(const box of $('imageReviewGrid').querySelectorAll('[data-image-check]'))box.checked=candidates[Number(box.dataset.imageCheck)].checked;updateCount();};
     $('insertImages').onclick=()=>{
       const chosen=candidates.filter(x=>x.checked&&x.valid);if(!chosen.length)return;
       const columns=Number($('imageColumns').value),group=Number($('imageGrouping').value),p=B.palettes[$('palette').value];let html='';
-      if(group){for(let i=0;i<chosen.length;i+=group){const batch=chosen.slice(i,i+group);html+=`<details style="margin:18px 0;border:1px solid ${p.border};border-radius:8px;"><summary style="padding:14px;background:${p.soft};color:${p.ink};font-weight:700;">${i/group+1}일차</summary>${B.gallery(batch.map(x=>x.url),columns,p,batch.map(x=>x.alt))}</details>\n`;}}
-      else html=B.gallery(chosen.map(x=>x.url),columns,p,chosen.map(x=>x.alt));closeModal();addHtml(html);
+      if(group){for(let i=0;i<chosen.length;i+=group){const batch=chosen.slice(i,i+group);html+=`<details style="margin:18px 0;border:1px solid ${p.border};border-radius:8px;"><summary style="padding:14px;background:rgba(128,128,128,0.10);font-weight:700;">${i/group+1}일차</summary>${B.gallery(batch.map(x=>x.url),columns,p,batch.map(x=>x.alt),batch)}</details>\n`;}}
+      else html=B.gallery(chosen.map(x=>x.url),columns,p,chosen.map(x=>x.alt),chosen);if(addHtml(html)!==false)closeModal();
     };
   }
   function backupsDialog(){let items=[];try{items=JSON.parse(localStorage.getItem(BACKUPS)||'[]');}catch(_){}
@@ -985,7 +1036,7 @@
     if(ev.target.closest('[data-apply-typography]')){applyBatchTypography();return;}
     if(ev.target.closest('[data-auto-height]')){flush();if(selected&&selectedIds.size===1)editVisualStyles([selected],{height:'auto','min-height':'0'},'고정·최소 높이 풀기','command');}
   });
-  $('inspectorFields').addEventListener('change',ev=>{if(ev.target.matches('[data-check],select[data-style]'))updateProperty(ev.target);});
+  $('inspectorFields').addEventListener('change',ev=>{if(ev.target.matches('[data-check],select[data-style],select[data-attr]'))updateProperty(ev.target);});
   $('inspectorFields').addEventListener('click',ev=>{const b=ev.target.closest('[data-swatch]');if(b)updateProperty({dataset:{style:'background-color'},value:b.dataset.swatch});});
   document.querySelectorAll('[data-operation]').forEach(x=>x.onclick=()=>operation(x.dataset.operation));
   $('duplicateFold').onclick=()=>{flush();if(selectedIds.size!==1)return;const fold=selected?.el?.closest('details');if(fold)duplicateRecord(model.byId.get(fold.getAttribute(model.attr)));};
@@ -1043,7 +1094,10 @@
   document.addEventListener('keydown',deleteKey);
   document.addEventListener('keydown',ev=>{if(!(ev.ctrlKey||ev.metaKey))return;const key=ev.key.toLowerCase();if(key==='s'){ev.preventDefault();$('saveProject').click();}if(key==='z'&&!$('modal').open&&(document.activeElement===code||!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))){ev.preventDefault();history(ev.shiftKey?'redo':'undo');}if(key==='y'&&document.activeElement===code){ev.preventDefault();history('redo');}});
   let resizeStart=null;$('codeResizer').onpointerdown=ev=>{resizeStart={y:ev.clientY,height:document.querySelector('.code-panel').getBoundingClientRect().height};ev.target.setPointerCapture(ev.pointerId);};$('codeResizer').onpointermove=ev=>{if(resizeStart)document.documentElement.style.setProperty('--code-height',Math.max(110,Math.min(innerHeight*.6,resizeStart.height+resizeStart.y-ev.clientY))+'px');};$('codeResizer').onpointerup=()=>resizeStart=null;$('codeResizer').onkeydown=ev=>{if(ev.key==='ArrowUp'||ev.key==='ArrowDown'){ev.preventDefault();const current=document.querySelector('.code-panel').getBoundingClientRect().height;document.documentElement.style.setProperty('--code-height',Math.max(110,Math.min(innerHeight*.6,current+(ev.key==='ArrowUp'?25:-25)))+'px');}};
-  new ResizeObserver(layoutFrame).observe($('canvasArea'));
+  let layoutRequest=0;
+  new ResizeObserver(()=>{
+    if(!layoutRequest)layoutRequest=requestAnimationFrame(()=>{layoutRequest=0;layoutFrame();});
+  }).observe($('canvasArea'));
   window.addEventListener('beforeunload',()=>{try{localStorage.setItem(KEY,JSON.stringify({version:1,html:source,name:filename,uploadBatch}));}catch(_){}});
   sync();if(saved)$('changeSummary').textContent='이전에 편집하던 문서를 복원했어요';
 })();
