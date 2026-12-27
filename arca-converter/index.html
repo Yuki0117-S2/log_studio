@@ -121,9 +121,15 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 .quick button+button{border-left:1px solid var(--line)}
 .quick button:hover{background:var(--soft)}
 .quick button[aria-pressed=true]{background:var(--btn);color:var(--btn-ink)}
+.quick-row .grid-actions button{font:500 13px var(--sans);white-space:nowrap}
+.grid-fitting{margin:14px 0 18px}
+.grid-fitting .quick-row{margin-bottom:0}
 .quick-row select{padding:6px;font-size:13px;min-height:36px}
 .canvas [data-pi],.pv-media{position:relative}
 .pv-number{position:absolute;top:4px;left:4px;padding:2px 5px;background:rgba(28,25,38,.8);color:#fff;border-radius:3px;pointer-events:none;font:500 11px/1.4 var(--mono)}
+@container (max-width:32px){.canvas .pv-number{display:none}}
+#gridReadout{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#gridReadout.warn{color:var(--warn)}
 .canvas .pv-moved,.item.pv-moved{outline:2px solid var(--accent);outline-offset:-2px}
 .canvas .pv-moved .pv-number{background:#5146a0}
 .item{scroll-margin-top:120px}
@@ -295,7 +301,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <div><label class="t" id="perrowLabel" for="perrow">직접 입력</label><input type="number" aria-labelledby="multiTitle perrowLabel" id="perrow" value="2" min="2" max="6"></div>
 </div>
 <p class="hint" data-for="flex" style="margin-bottom:12px">본문이 좁으면 사진 한 칸이 124px보다 작아지기 전에 다음 줄로 넘겨요. 한 칸도 들어가지 않으면 본문 폭에 맞춰요.</p>
-<p class="hint" data-for="grid" style="margin-bottom:12px">열 수는 고정하고 칸이 좁을 때만 사진 사이 간격을 자동으로 줄여요. 넓어지면 입력한 간격으로 돌아와요.</p>
+<p class="hint" data-for="grid" style="margin-bottom:12px">열 수를 유지하면서 칸이 좁아지면 간격을 먼저 줄여요. 글자 한 자도 들어가기 어려우면 캡션도 줄여요.</p>
 <div data-for="grid flex">
 <div class="quick-row">
 <div><span class="t" id="columnTitle">열 수 선택</span><div class="quick" id="columnButtons" role="group" aria-labelledby="columnTitle"></div></div>
@@ -314,6 +320,19 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <div><label class="t" for="lastRow">마지막 줄이 덜 찼을 때</label><select id="lastRow"><option value="left" selected>왼쪽부터 채우기</option><option value="center">가운데로 모으기</option></select></div>
 </div>
 </div>
+<div class="grid-fitting" data-for="grid">
+<div class="quick-row">
+<div><label class="t" for="gridFit">사진 높이 맞춤</label><select id="gridFit" aria-describedby="fitHint">
+<option value="original">원본 비율 (기본)</option><option value="square">정사각형 (1:1)</option><option value="landscape">가로형 (4:3)</option>
+</select></div>
+<div><span class="t" id="gridQuickLabel">빠른 배치</span>
+<div class="quick grid-actions" id="gridQuick" role="group" aria-labelledby="gridQuickLabel" aria-describedby="quickHint">
+<button type="button" value="4">4장 한 줄</button><button type="button" value="2">2×2</button>
+</div></div>
+</div>
+<p id="fitHint" class="hint">높이를 맞추면 원본 비율을 유지하고 남는 공간은 여백으로 채워요.</p>
+<p id="quickHint" class="hint">빠른 배치는 사진과 캡션을 유지하고 정사각형 · 너비 100% · 최대 폭 제한 없음으로 맞춰요.</p>
+</div>
 <div class="row" data-for="slot">
 <div><label class="t" for="slots">빈 칸 수</label><input type="number" id="slots" value="3" min="1" max="20"></div>
 <div><label class="t" for="sloth">칸 높이(px)</label><input type="number" id="sloth" value="120" min="40"></div>
@@ -330,7 +349,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 </div>
 
 <div class="card" data-for="single multi grid flex">
-<label class="t">4. 그림 글자</label>
+<label class="t">4. 그림 글자 (캡션)</label>
 <div class="row">
 <div><label class="t" for="capPos">위치</label><select id="capPos"><option value="top" selected>그림 위</option><option value="bottom">그림 아래</option></select></div>
 <div><label class="t" for="capSize">크기</label><select id="capSize"><option value="11">11px</option><option value="12">12px</option><option value="13" selected>13px</option><option value="14">14px</option><option value="15">15px</option></select></div>
@@ -341,7 +360,8 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <div id="capCustomWrap" style="flex:0 0 auto" hidden><input type="color" id="capCustom" value="#8888CC"></div>
 <div style="flex:1 1 120px;padding-bottom:6px"><label style="font-size:14px"><input type="checkbox" id="capBold" checked> 굵게</label></div>
 </div>
-<p class="hint">사진 목록에 적은 글자가 들어가요. 액자를 쓰면 창 프레임은 제목줄에, 매트 액자는 액자 안쪽 위에 넣어요.</p>
+<p class="hint">사진 목록에서 사진마다 캡션을 입력해요. 창 프레임은 제목줄에, 매트 액자는 안쪽 위에 표시해요.</p>
+<p class="hint" data-for="grid">칸이 넓어지면 설정한 크기로 돌아와요. 액자는 각 제목의 기본 크기를 사용해요.</p>
 </div>
 
 <div class="card">
@@ -369,6 +389,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <div class="mini" id="pvTheme"><button type="button" data-v="light" class="on">라이트</button><button type="button" data-v="dark">다크</button></div>
 </div></div>
 <div class="stage" id="stage"><div class="canvas" id="canvas"></div></div>
+<p class="hint" id="gridReadout" hidden></p>
 <p class="hint" id="pvDragHint" data-for="single multi grid flex">사진이나 설명이 있는 칸을 끌어서 순서를 바꿔요. 휴대폰에서는 꾹 누른 뒤 끌어요. 번호는 미리보기에만 표시돼요.</p>
 <p class="hint" id="pvNote" data-for="single multi grid flex">아카라이브 그림은 이 페이지에서 불러오지 못할 수 있어요. 그때는 같은 자리에 빗금 칸으로 보여줘요. 배치와 글자는 그대로 확인할 수 있어요.</p>
 </div>
@@ -477,10 +498,17 @@ function labelOf(src,i){
 }
 function viewUrl(u){u=(u||'').trim();return u.indexOf('//')===0?'https:'+u:u;}
 
+/* 높이 맞춤을 위해 추가한 한 겹만 건너뛴다. */
+function mediaRoot(node){
+  var p=node.parentElement;
+  return p&&p.tagName==='SPAN'&&p.children.length===1&&p.style.display==='inline-flex'&&p.style.aspectRatio?p:node;
+}
 /* 재생 조작부와 분리해 둔 영상 링크를 다시 읽을 때 설명에 섞지 않는다. */
 function videoLink(node){
-  if(!node||node.tagName!=='VIDEO')return null;
-  var a=node.nextElementSibling;
+  if(!node)return null;
+  if(node.tagName==='SPAN'&&node.children.length===1)node=node.firstElementChild;
+  if(node.tagName!=='VIDEO')return null;
+  var a=mediaRoot(node).nextElementSibling;
   if(!a||!a.matches('a[href]')||a.children.length!==1||!a.firstElementChild.matches('span'))return null;
   return !a.querySelector('img,video')&&a.textContent.trim()==='영상 링크 열기'?a:null;
 }
@@ -508,7 +536,7 @@ function extractCaption(node){
     if(caption)return cleanText(caption);
   }
   /* 1) 우리 도구가 만든 창 프레임(window) / 매트 액자(mat) 구조 식별 */
-  var mediaWrap=node.parentElement;
+  var mediaWrap=mediaRoot(node).parentElement;
   if(mediaWrap&&mediaWrap.tagName.toLowerCase()==='a')mediaWrap=mediaWrap.parentElement;
   if(mediaWrap&&mediaWrap.parentElement){
     var frameBox=mediaWrap.parentElement, prev=mediaWrap.previousElementSibling;
@@ -516,7 +544,7 @@ function extractCaption(node){
       var ps=prev.getAttribute('style')||'';
       /* 창 프레임 헤더: display:table + 54px 점 셀 + 제목 셀 (또는 좁은 다열 단독 제목 셀) */
       if(/display\s*:\s*table\b/i.test(ps)&&prev.children.length>=1&&prev.children.length<=2){
-        var isDotHeader=prev.children.length===2&&/width\s*:\s*54px/i.test(prev.children[0].getAttribute('style')||'');
+        var isDotHeader=prev.children.length===2&&/width\s*:\s*(?:min\(\s*)?54px/i.test(prev.children[0].getAttribute('style')||'');
         var isCompactHeader=prev.children.length===1&&/Courier New/i.test(prev.children[0].getAttribute('style')||'');
         if(isDotHeader||isCompactHeader){
           var titleEl=prev.children[prev.children.length-1];
@@ -750,7 +778,7 @@ function renderList(){
       im.src=viewUrl(it.src);th.appendChild(im);
     }
     var f=el('div','fields');
-    var inp=document.createElement('textarea');inp.rows=1;inp.value=it.caption||'';inp.placeholder='사진 '+(i+1)+' 글자 (선택)';
+    var inp=document.createElement('textarea');inp.rows=1;inp.value=it.caption||'';inp.placeholder='사진 '+(i+1)+' 캡션 (선택)';
     inp.setAttribute('aria-label','사진 '+(i+1)+' 글자');
     inp.addEventListener('input',function(){it.caption=inp.value;fitCaptions([inp]);build();});
     inp.addEventListener('keydown',function(e){
@@ -835,7 +863,12 @@ var VID_BOOL_ATTRS={autoplay:1,loop:1,muted:1,playsinline:1,controls:1};
 function filterEditorClass(cls){
   return String(cls||'').trim().split(/\s+/).filter(function(tok){return /^fr-[a-z0-9_-]+$/i.test(tok);}).join(' ');
 }
-function mediaTag(it,style,alt){
+function mediaTag(it,style,alt,fit){
+  function fitted(media){
+    if(!fit)return media;
+    /* §6-5E. 비율은 바깥 칸에만 지정하고 원본의 두 축은 고정하지 않는다. */
+    return '<span style="display:inline-flex;align-items:center;justify-content:center;vertical-align:top;width:100%;min-height:0;aspect-ratio:'+fit+';">'+media+'</span>';
+  }
   var n=it.node,o=' src="'+escA(it.src)+'"';
   var allow=it.type==='video'?SAFE_VID_ATTRS:SAFE_IMG_ATTRS;
   for(var i=0;i<n.attributes.length;i++){
@@ -863,9 +896,9 @@ function mediaTag(it,style,alt){
     if(!n.hasAttribute('controls'))o+=' controls';
     if(!n.hasAttribute('playsinline'))o+=' playsinline';
     var video='<video style="'+style+'"'+o+'></video>';
-    return video+(it.link?linked(it,'<span style="display:inline-block;font-size:13px;line-height:1.5;">영상 링크 열기</span>'):'');
+    return fitted(video)+(it.link?linked(it,'<span style="display:inline-block;font-size:13px;line-height:1.5;">영상 링크 열기</span>'):'');
   }
-  return '<img style="'+style+'"'+o+'>';
+  return fitted('<img style="'+style+'"'+o+'>');
 }
 function linked(it,content){
   var href=it.link?safeHref(it.link.href):'';
@@ -880,6 +913,7 @@ function linked(it,content){
 function fixedGridSettings(){
   var cols=num('cols',3,1,6),width=num('widthPct',100,30,100),limit=num('maxPx',0,0);
   var gap=num('cellGap',6,0,40),reserve=20;
+  var fit={square:'1 / 1',landscape:'4 / 3'}[$('gridFit').value]||'';
   function estimate(page){
     var cell=Math.min(page*width/100,limit||Infinity)/cols;
     var space=Math.min(gap,Math.max(0,(cell-reserve)/2));
@@ -887,8 +921,21 @@ function fixedGridSettings(){
   }
   var rate=Number((25/cols).toFixed(6));
   var padding=gap?'clamp(0px,calc('+rate+'% - '+reserve/4+'px),'+gap/2+'px)':'0';
-  return {cols:cols,width:width,limit:limit,gap:gap,padding:padding,
-    compact:cols>=4||estimate(280).inner<80,mobile:estimate(360)};
+  /* 일반 HTML에서는 cqi가 패딩을 뺀 칸 너비를 따른다. §12-11 D처럼
+     container-type이 제거될 때를 위해 화면 폭과 최대 폭으로도 제한한다. */
+  function captionSize(base,ratio,inset){
+    function round(v){return Number(v.toFixed(4));}
+    var screen=ratio*width/cols;
+    /* cqi가 뷰포트 기준으로 바뀌면 두 단위의 차이가 0이 된다.
+       그때만 좌우 총 80px의 여백을 가정하고, 실제 칸 기준이 있으면 그 값을 우선한다. */
+    var fallback='calc('+round(screen)+'vw - '+round(screen*0.8+inset)+'px)';
+    var sizes=[base+'px','calc('+round(ratio*100)+'cqi - '+inset+'px)',
+      'max('+fallback+',calc(25vw - 25cqi))'];
+    if(limit)sizes.push(round(Math.max(1,ratio*estimate(Infinity).inner-inset))+'px');
+    return 'max(1px,min('+sizes.join(',')+'))';
+  }
+  return {cols:cols,width:width,limit:limit,gap:gap,padding:padding,captionSize:captionSize,fit:fit,
+    compact:cols>=4||estimate(280).inner<80||estimate(208).inner<62,mobile:estimate(360)};
 }
 function build(){
   var m=mode(), items=state.items;
@@ -908,16 +955,23 @@ function build(){
   var pos=$('capPos').value, cs=$('capSize').value, ca=$('capAlign').value, cb=$('capBold').checked;
   var cc=$('capColor').value==='custom'?$('capCustom').value:($('capColor').value==='auto'?'':$('capColor').value);
   var imgStyle='max-width:100%;border:0;'+(r>0?'border-radius:'+r+'px;':'');
+  if(grid&&grid.fit)imgStyle+='width:auto;height:auto;max-height:100%;min-width:0;min-height:0;';
   function L(i){return zw((items[i].caption||'').trim());}
   function A(i){
     var text=useAlt?L(i):'';
     return text?text.replace(/\s*[\r\n]+\s*/g,' '):undefined;
   }
   function tag(i){
-    var it=items[i],media=mediaTag(it,imgStyle,A(i));
+    var it=items[i],media=mediaTag(it,imgStyle,A(i),grid&&grid.fit);
     return it.type==='img'&&!L(i)?linked(it,media):media;
   }
-  function imgBox(i){return '<div style="text-align:center;font-size:0;line-height:0;">'+tag(i)+'</div>';}
+  function mediaBoxStyle(i){
+    /* 위 제목은 하단 기준으로 정렬하므로 링크도 영상 위에 놓는다. */
+    var above=grid&&grid.fit&&items[i].type==='video'&&items[i].link&&(fr!=='none'||pos==='top');
+    return (above?'display:inline-flex;flex-direction:column-reverse;vertical-align:top;box-sizing:border-box;width:100%;':'')+
+      'text-align:center;font-size:0;line-height:0;';
+  }
+  function imgBox(i){return '<div style="'+mediaBoxStyle(i)+'">'+tag(i)+'</div>';}
   function captionHtml(t){
     return t.split('\n').map(function(line){
       return line.split(/(\s+)/).map(function(word){
@@ -928,11 +982,16 @@ function build(){
       }).join('');
     }).join('<br>');
   }
+  function fitCaption(html,base,ratio,inset){
+    if(!grid)return html;
+    /* 바깥의 기존 글자 크기와 액자 식별 표식을 보존해 재입력 시 제목과 번호를 구분한다. */
+    return '<span style="display:block;line-height:1.4;overflow-wrap:anywhere;font-size:'+grid.captionSize(base,ratio,inset)+';">'+html+'</span>';
+  }
   function lab(t){
     if(!t)return '';
     var side=grid?'clamp(0px,calc(50% - '+cs/2+'px),4px)':'4px';
     var pad=pos==='top'?'padding:0 '+side+' 6px;':'padding:6px '+side+' 0;';
-    return '<div style="text-align:'+ca+';font-size:'+cs+'px;'+(cb?'font-weight:700;':'')+(cc?'color:'+cc+';':'')+'line-height:1.4;'+pad+'">'+captionHtml(t)+'</div>';
+    return '<div style="text-align:'+ca+';font-size:'+cs+'px;'+(cb?'font-weight:700;':'')+(cc?'color:'+cc+';':'')+'line-height:1.4;'+pad+'">'+fitCaption(captionHtml(t),cs,0.96,0)+'</div>';
   }
   function withLab(t,media){return pos==='top'?lab(t)+media:media+lab(t);}
   function dot(c,last){return '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:linear-gradient('+c+','+c+');'+(last?'':'margin-right:5px;')+'vertical-align:middle;font-size:0;line-height:0;">&nbsp;</span>';}
@@ -941,21 +1000,22 @@ function build(){
     if(fr==='window'){
       var isAuto=!l, ttl=l||('FIG.'+(i<9?'0':'')+(i+1));
       var narrow=grid?grid.compact:(m==='flex'&&num('cols',3,1,6)>=4)||(m==='multi'&&n>=4);
-      var headingPad=narrow?(grid?'6px min(8px,10%)':'6px 8px'):'8px 12px 8px 0';
+      var headingPad=narrow?(grid?'6px min(8px,10%)':'6px 8px'):(grid?'8px min(12px,10%) 8px 0':'8px 12px 8px 0');
+      var dotWidth=grid?'min(54px,46%)':'54px',dotPad=grid?'min(12px,10%)':'12px';
       var imagePad=narrow?'6px':'8px';
       if(grid)imagePad='min('+imagePad+',10%)';
       var ttlStyle='display:table-cell;vertical-align:middle;text-align:left;padding:'+headingPad+';font-family:Consolas,Monaco,\'Courier New\',monospace;font-size:'+(narrow?'10px;':'11px;')+'font-weight:700;'+(isAuto?'letter-spacing:0.5px;':'')+titleColor;
       return '<div style="border:1px solid '+T.bd+';border-radius:8px;background:linear-gradient(180deg,'+T.b1+','+T.b2+');box-shadow:0 8px 20px '+T.sh+';">'
         +'<div style="display:table;width:100%;border-radius:8px 8px 0 0;border-bottom:1px solid '+T.bd+';background:linear-gradient(90deg,'+T.b2+','+T.b1+');">'
-        +(narrow?'':'<div style="display:table-cell;width:54px;vertical-align:middle;text-align:left;padding:8px 0 8px 12px;">'+dot('#BB6688')+dot('#CCAA88')+dot('#8888CC',1)+'</div>')
-        +'<div style="'+ttlStyle+'">'+captionHtml(ttl)+'</div>'
+        +(narrow?'':'<div style="display:table-cell;width:'+dotWidth+';vertical-align:middle;text-align:left;padding:8px 0 8px '+dotPad+';">'+dot('#BB6688')+dot('#CCAA88')+dot('#8888CC',1)+'</div>')
+        +'<div style="'+ttlStyle+'">'+fitCaption(captionHtml(ttl),narrow?10:11,0.76,2)+'</div>'
         +'</div>'
-        +'<div style="padding:'+imagePad+';text-align:center;font-size:0;line-height:0;">'+im+'</div></div>';
+        +'<div style="padding:'+imagePad+';'+mediaBoxStyle(i)+'">'+im+'</div></div>';
     }
     /* 넓은 칸은 원래 여백을 유지하고, 좁은 칸에서는 액자 폭에 비례해 줄인다. */
     return '<div style="padding:min(12px,10%);background:linear-gradient(170deg,'+T.b1+','+T.b2+');border:1px solid '+T.bd+';box-shadow:0 8px 22px '+T.sh+';">'
-      +(l?'<div style="padding:0 min(2px,2%) min(8px,8%);text-align:left;font-size:12px;font-weight:700;'+titleColor+'">&#9656; '+captionHtml(l)+'</div>':'')
-      +'<div style="padding:min(6px,6.25%);border:1px solid '+T.bd+';background:linear-gradient(180deg,'+T.b2+','+T.b1+');text-align:center;font-size:0;line-height:0;">'+im+'</div></div>';
+      +(l?'<div style="padding:0 min(2px,2%) min(8px,8%);text-align:left;font-size:12px;font-weight:700;'+titleColor+'">'+fitCaption('&#9656; '+captionHtml(l),12,0.74,2)+'</div>':'')
+      +'<div style="padding:min(6px,6.25%);border:1px solid '+T.bd+';background:linear-gradient(180deg,'+T.b2+','+T.b1+');'+mediaBoxStyle(i)+'">'+im+'</div></div>';
   }
   function content(i){
     var it=items[i],title=L(i),body=fr==='none'?withLab(title,imgBox(i)):framed(i);
@@ -980,8 +1040,10 @@ function build(){
     var count=grid.cols;
     var box='width:'+grid.width+'%;'+(grid.limit?'max-width:'+grid.limit+'px;':'')+'margin:0 auto;';
     var alignment=$('lastRow').value==='center'?'center':'flex-start';
-    var row='display:inline-flex;width:100%;vertical-align:top;align-items:flex-start;justify-content:'+alignment+';';
-    var style='box-sizing:border-box;min-width:0;max-width:100%;flex:0 1 '+Number((100/count).toFixed(5))+'%;padding:'+grid.padding+';text-align:center;';
+    /* 위 캡션은 행의 아래쪽, 아래 캡션은 위쪽을 기준으로 사진 영역을 맞춘다. */
+    var edge=grid.fit&&(fr!=='none'||pos==='top')?'flex-end':'flex-start';
+    var row='display:inline-flex;width:100%;vertical-align:top;align-items:'+edge+';justify-content:'+alignment+';';
+    var style='container-type:inline-size;box-sizing:border-box;min-width:0;max-width:100%;flex:0 1 '+Number((100/count).toFixed(5))+'%;padding:'+grid.padding+';text-align:center;';
     var rows=[];
     for(var start=0;start<items.length;start+=count){
       var cells=[];
@@ -1048,9 +1110,34 @@ function build(){
 }
 
 /* ───────── 미리보기 ───────── */
+function gridReadout(){
+  var note=$('gridReadout'),cell=$('canvas').querySelector('div[style*="container-type"]');
+  if(!cell||!cell.getClientRects().length||!cell.offsetWidth){note.hidden=true;return;}
+  var gap=2*parseFloat(getComputedStyle(cell).paddingLeft);
+  var width=cell.getBoundingClientRect().width-gap;
+  var caption=$('canvas').querySelector('span[style*="cqi"]');
+  function px(n){return Number(n.toFixed(1))+'px';}
+  var parts=['한 칸 안쪽 '+px(width),'간격 '+px(gap)],warn=false;
+  if(caption){
+    var base=parseFloat(getComputedStyle(caption.parentElement).fontSize);
+    var actual=parseFloat(getComputedStyle(caption).fontSize);
+    if(actual<base-0.05){
+      parts.push('캡션 '+px(base)+' → '+px(actual));
+      warn=actual<11;
+    }
+  }
+  if(width<=32)parts.push('번호 숨김');
+  note.textContent=parts.join(' · ')+(warn?' — 너비를 늘리거나 열 수를 줄여 보세요.':'');
+  note.classList.toggle('warn',warn);
+  note.hidden=false;
+}
+var gridObserver=typeof ResizeObserver==='function'?new ResizeObserver(gridReadout):null;
+if(gridObserver)gridObserver.observe($('canvas'));
+else window.addEventListener('resize',gridReadout);
+$('canvas').addEventListener('toggle',gridReadout,true);
 function preview(html){
   var cv=$('canvas');
-  if(!html){cv.innerHTML='<div class="pv-empty">사진을 불러오면 아카라이브에서 보일 배치가 여기에 나와요.</div>';return;}
+  if(!html){$('gridReadout').hidden=true;cv.innerHTML='<div class="pv-empty">사진을 불러오면 아카라이브에서 보일 배치가 여기에 나와요.</div>';return;}
   var prevDet=cv.querySelector('details'), wasOpen=prevDet?prevDet.open:false;
   var t=document.createElement('template');t.innerHTML=html;
   var newDet=t.content.querySelector('details');if(newDet&&wasOpen)newDet.open=true;
@@ -1059,11 +1146,11 @@ function preview(html){
     var idx=i+1;
     /* 번호와 드래그 영역은 복사 결과와 분리된 미리보기 DOM에만 붙인다. */
     m.removeAttribute('data-pi');m.setAttribute('draggable','false');
-    var link=m.closest('a'),mediaBox=m.parentElement;
+    var link=m.closest('a'),root=mediaRoot(m),mediaBox=root.parentElement;
     if(link)link.draggable=false;
     if(mediaBox===link)mediaBox=link.parentElement;
     var cell=mediaBox.parentElement;
-    if(link&&link!==m.parentElement)cell=link.parentElement;
+    if(link&&link!==root.parentElement)cell=link.parentElement;
     else if($('frame').value!=='none')cell=cell.parentElement;
     if(state.items[i]){
       cell.setAttribute('data-pi',state.items[i].id);
@@ -1096,6 +1183,7 @@ function preview(html){
     }
   });
   cv.innerHTML='';cv.appendChild(t.content);
+  gridReadout();
 }
 $('canvas').addEventListener('click',function(e){if(e.target.closest('a'))e.preventDefault();});
 
@@ -1247,7 +1335,7 @@ function lint(m,n,grid){
 
 /* ───────── 설정 저장·복원 ───────── */
 var OPT_KEY='arca_conv_opts_v3', OLD_OPT_KEY='arca_conv_opts_v2';
-var OPT_IDS=['perrow','cols','widthPct','maxPx','cellGap','lastRow','slots','sloth','radius','maxw','gap','capPos','capSize','capAlign','capColor','capCustom','capBold','frame','tone','useAlt','zwjFix','pad','useDetails','sum','append'];
+var OPT_IDS=['perrow','cols','widthPct','maxPx','cellGap','lastRow','gridFit','slots','sloth','radius','maxw','gap','capPos','capSize','capAlign','capColor','capCustom','capBold','frame','tone','useAlt','zwjFix','pad','useDetails','sum','append'];
 var DEFAULTS={};
 OPT_IDS.forEach(function(id){var e=$(id);DEFAULTS[id]=e.type==='checkbox'?e.checked:e.value;});
 DEFAULTS.mode='single';
@@ -1336,6 +1424,16 @@ quickGroups.forEach(function(pair){
     b.addEventListener('click',function(){input.value=this.value;input.dispatchEvent(new Event('input'));});
     group.appendChild(b);
   }
+});
+$('gridQuick').addEventListener('click',function(e){
+  var b=e.target.closest('button');
+  if(!b||mode()!=='grid')return;
+  $('cols').value=b.value;
+  $('gridFit').value='square';
+  $('widthPct').value='100';
+  $('maxPx').value='0';
+  sync();build();
+  toast(b.value+'열 · 정사각형 · 너비 100%로 맞췄어요.');
 });
 $('maxPreset').addEventListener('change',function(){
   if(this.value==='')return;
