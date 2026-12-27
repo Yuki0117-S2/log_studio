@@ -287,7 +287,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <label><input type="radio" name="mode" value="single" checked> 한 장씩</label>
 <label><input type="radio" name="mode" value="multi"> 여러 장씩</label>
 <label><input type="radio" name="mode" value="flex"> 반응형 격자</label>
-<label><input type="radio" name="mode" value="grid"> 격자 (표)</label>
+<label><input type="radio" name="mode" value="grid"> 고정 격자</label>
 <label><input type="radio" name="mode" value="slot"> 빈 칸 (편집기에서 붙여넣기)</label>
 </div>
 <div class="quick-row" data-for="multi">
@@ -295,6 +295,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <div><label class="t" id="perrowLabel" for="perrow">직접 입력</label><input type="number" aria-labelledby="multiTitle perrowLabel" id="perrow" value="2" min="2" max="6"></div>
 </div>
 <p class="hint" data-for="flex" style="margin-bottom:12px">본문이 좁으면 사진 한 칸이 124px보다 작아지기 전에 다음 줄로 넘겨요. 한 칸도 들어가지 않으면 본문 폭에 맞춰요.</p>
+<p class="hint" data-for="grid" style="margin-bottom:12px">표 없이 열 수를 고정해요. 좁은 화면에서 열 수를 줄이려면 반응형 격자를 선택하세요.</p>
 <div data-for="grid flex">
 <div class="quick-row">
 <div><span class="t" id="columnTitle">열 수 선택</span><div class="quick" id="columnButtons" role="group" aria-labelledby="columnTitle"></div></div>
@@ -431,6 +432,17 @@ function safeMediaUrl(u,allowDataImg){
   return '';
 }
 function safeTarget(t){t=(t||'').trim().toLowerCase();return (t==='_blank'||t==='_self'||t==='_parent'||t==='_top')?t:'';}
+/* 가이드 v7.6 §6-5G. 서명이나 원본 경로를 바꾸지 않고 대체 영상만 가린다. */
+function isBlockedVideo(src){
+  return /^(?:(?:https?:)?\/\/[^/?#]+|\.{1,2})?\/blocked\.mp4(?:[?#]|$)/i.test(src);
+}
+function isStoredImage(node){
+  function zero(axis){
+    var value=node.style.getPropertyValue(axis)||node.getAttribute(axis)||'';
+    return /^0(?:\.0+)?(?:px)?$/i.test(value.trim());
+  }
+  return zero('width')&&zero('height');
+}
 function isDarkHex(hex){
   var m=/^#([0-9a-f]{6})$/i.exec(hex||'');if(!m)return false;
   var v=parseInt(m[1],16),r=(v>>16)&255,g=(v>>8)&255,b=v&255;
@@ -465,12 +477,21 @@ function labelOf(src,i){
 }
 function viewUrl(u){u=(u||'').trim();return u.indexOf('//')===0?'https:'+u:u;}
 
+/* 재생 조작부와 분리해 둔 영상 링크를 다시 읽을 때 설명에 섞지 않는다. */
+function videoLink(node){
+  if(!node||node.tagName!=='VIDEO')return null;
+  var a=node.nextElementSibling;
+  if(!a||!a.matches('a[href]')||a.children.length!==1||!a.firstElementChild.matches('span'))return null;
+  return !a.querySelector('img,video')&&a.textContent.trim()==='영상 링크 열기'?a:null;
+}
+
 function cleanText(el){
   /* HTML 소스의 들여쓰기는 접고 명시적인 br만 줄바꿈으로 읽는다. */
   var lines=[''];
   function visit(node){
     if(node.nodeType===3){lines[lines.length-1]+=node.nodeValue;return;}
     if(node.nodeType!==1||node.matches('img,video,script,style'))return;
+    if(node.tagName==='A'&&videoLink(node.previousElementSibling)===node)return;
     if(node.tagName==='BR'){lines.push('');return;}
     node.childNodes.forEach(visit);
     if(node.matches('div,p,li'))lines[lines.length-1]+=' ';
@@ -480,6 +501,12 @@ function cleanText(el){
 }
 
 function extractCaption(node){
+  /* §6-5F. 사진이 한 장일 때만 명시적인 설명을 연결한다. */
+  var figure=node.closest('figure');
+  if(figure&&figure.querySelectorAll('img,video').length===1){
+    var caption=figure.querySelector(':scope > figcaption');
+    if(caption)return cleanText(caption);
+  }
   /* 1) 우리 도구가 만든 창 프레임(window) / 매트 액자(mat) 구조 식별 */
   var mediaWrap=node.parentElement;
   if(mediaWrap&&mediaWrap.tagName.toLowerCase()==='a')mediaWrap=mediaWrap.parentElement;
@@ -507,9 +534,25 @@ function extractCaption(node){
   }
   /* 2) 표 칸(td, th) 내부 캡션 */
   var td=node.closest('td,th');
-  if(td){
-    if(td.querySelectorAll('img,video').length!==1)return '';
-    return cleanText(td);
+  if(td&&td.querySelectorAll('img,video').length===1)return cleanText(td);
+  /* §6-6A. 사진을 감싼 좁은 상자에서 검색이 끝나기 전에 같은 링크의 글자를 찾는다. */
+  var card=node.closest('a[href]');
+  if(card&&card.querySelectorAll('img,video').length===1){
+    var label=cleanText(card);
+    if(label)return label;
+  }
+  /* §6-5F. 접기 제목은 제외하고 사진 상자와 설명이 한 쌍일 때만 연결한다. */
+  var fold=node.closest('details');
+  if(fold&&!node.closest('summary')&&fold.querySelectorAll('img,video').length===1){
+    var parts=Array.from(fold.children).filter(function(part){return part.tagName!=='SUMMARY';});
+    if(parts.length===1&&parts[0].tagName==='DIV')parts=Array.from(parts[0].children);
+    if(parts.length===2){
+      var photo=parts[0].contains(node)?parts[0]:parts[1],description=photo===parts[0]?parts[1]:parts[0];
+      if(photo.contains(node)&&!cleanText(photo)&&description.matches('div,p')&&!description.querySelector('a,details,table,ul,ol,div,p')){
+        var text=cleanText(description);
+        if(text)return text;
+      }
+    }
   }
   /* 3) 한 장씩(single) / 여러 장씩(multi) div 컨테이너 내부 캡션 */
   var cur=mediaWrap;
@@ -525,13 +568,16 @@ function extractCaption(node){
 }
 
 function parse(raw){
-  var out={items:[],emoticons:0,blocked:0},text=(raw||'').trim();
+  var out={items:[],emoticons:0,blocked:0,blockedVideo:0,stored:0},text=(raw||'').trim();
   if(!text)return out;
   var doc=new DOMParser().parseFromString(text,'text/html');
   function addUrls(value,mixed){
     value.split(/\r?\n/).forEach(function(line){
       line=line.trim();
+      if(isBlockedVideo(line)){out.blockedVideo++;return;}
       if(!/^(https?:\/\/|\/\/|data:image\/)/i.test(line)||/[\s<>"]/.test(line))return;
+      /* DOMParser가 이미 처리한 본문과 data URI는 다시 디코딩하지 않는다. */
+      if(!mixed&&!/^data:/i.test(line))line=line.replace(/&(?:amp|#0*38|#x0*26);(?=[\w.-]+=)/gi,'&');
       var src=safeMediaUrl(line,true);
       if(!src){out.blocked++;return;}
       var video=!/^data:/i.test(src)&&/\.(mp4|webm|m4v)$/i.test(src.split(/[?#]/)[0]);
@@ -566,6 +612,7 @@ function parse(raw){
   function addMedia(n){
       var tag=n.tagName.toLowerCase();
       if(tag==='img'&&/arca-emoticon/.test(n.className)){out.emoticons++;return;}
+      if(tag==='img'&&isStoredImage(n)){out.stored++;return;}
       var rawSrc=(n.getAttribute('src')||'').trim(), hadSource=false, multiSource=false, src='';
       if(tag==='video'){
         var srcs=[].slice.call(n.querySelectorAll('source[src]')).map(function(s){return (s.getAttribute('src')||'').trim();}).filter(Boolean);
@@ -576,16 +623,17 @@ function parse(raw){
         var cands=(rawSrc?[rawSrc]:[]).concat(srcs);
         if(!cands.length)return;
         for(var ci=0;ci<cands.length;ci++){
+          if(isBlockedVideo(cands[ci])){out.blockedVideo++;continue;}
           var okUrl=safeMediaUrl(cands[ci],false);
           if(okUrl){src=okUrl;break;}
         }
-        if(!src){out.blocked++;return;}
+        if(!src){if(!cands.some(isBlockedVideo))out.blocked++;return;}
       }else{
         if(!rawSrc)return;
         src=safeMediaUrl(rawSrc,true);
         if(!src){out.blocked++;return;}
       }
-      var a=n.closest('a'), href=a?safeHref(a.getAttribute('href')):'';
+      var a=n.closest('a')||videoLink(n), href=a?safeHref(a.getAttribute('href')):'';
       out.items.push({id:state.nextId++,type:tag,node:n.cloneNode(true),src:src,hadSource:hadSource,multiSource:multiSource,caption:extractCaption(n),
         inCell:!!n.closest('td,th'),link:href?{href:href,target:safeTarget(a.getAttribute('target'))}:null});
   }
@@ -601,8 +649,12 @@ function load(){
     c.className='msg';return;
   }
   var p=parse(raw);
+  var notices=[];
+  if(p.blockedVideo)notices.push('차단 주소 /blocked.mp4 '+p.blockedVideo+'개를 건너뛰었어요. 정상 영상 주소가 있는지 확인하세요.');
+  if(p.stored)notices.push('0×0 보관용 이미지 '+p.stored+'장은 제외했어요. 사진으로 배치하려면 주소만 넣어 주세요.');
+  if(p.blocked)notices.push('허용되지 않는 주소 '+p.blocked+'개를 제외했어요.');
   if(!p.items.length){
-    var why=p.emoticons?'아카콘만 있어요. 배치할 그림이 없어요.':(p.blocked?'허용되지 않는 주소 형식이라 불러오지 않았어요.':'그림(img·video)을 찾지 못했어요. HTML 모드(<>)에서 복사했는지 확인해 주세요.');
+    var why=notices.length?notices.join(' '):(p.emoticons?'아카콘만 있어요. 배치할 그림이 없어요.':'그림(img·video)을 찾지 못했어요. HTML 모드(<>)에서 복사했는지 확인해 주세요.');
     c.textContent=why+(state.items.length?' (기존 목록은 그대로 유지했어요)':'');
     c.className='msg warn';
     return;
@@ -624,9 +676,10 @@ function load(){
   }else{
     loadedText=raw;savedSource='';
     state.items=p.items;state.removed=[];state.emoticons=p.emoticons;
-    c.textContent='그림 '+p.items.length+'장을 불러왔어요.'+(p.emoticons?' (아카콘 '+p.emoticons+'개 제외)':'')+(p.blocked?' (차단된 주소 '+p.blocked+'개 제외)':'');
+    c.textContent='그림 '+p.items.length+'장을 불러왔어요.'+(p.emoticons?' (아카콘 '+p.emoticons+'개 제외)':'');
   }
-  c.className='msg ok';
+  if(notices.length)c.textContent+=' '+notices.join(' ');
+  c.className=notices.length?'msg warn':'msg ok';
   renderAll();
 }
 
@@ -688,9 +741,9 @@ function renderList(){
     var th=el('div','thumb');
     if(it.type==='video'){
       var v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='metadata';
-      v.onerror=function(){th.innerHTML='<div class="nf">#'+(i+1)+'<br>움짤</div>';};
+      v.onerror=function(){th.innerHTML='<div class="nf">#'+(i+1)+'<br>영상</div>';};
       v.src=viewUrl(it.src);th.appendChild(v);
-      th.appendChild(el('span','badge','움짤'));
+      th.appendChild(el('span','badge','영상'));
     }else{
       var im=document.createElement('img');im.referrerPolicy='no-referrer';im.loading='lazy';im.alt='사진 '+(i+1);
       im.onerror=function(){th.innerHTML='<div class="nf">#'+(i+1)+'<br>안 보임</div>';};
@@ -777,7 +830,7 @@ function touchDrag(e,id,row){
 
 /* ───────── 결과 HTML 만들기 ───────── */
 var SAFE_IMG_ATTRS={'class':1,alt:1};
-var SAFE_VID_ATTRS={'class':1,poster:1,autoplay:1,loop:1,muted:1,playsinline:1,controls:1};
+var SAFE_VID_ATTRS={'class':1,poster:1,preload:1,autoplay:1,loop:1,muted:1,playsinline:1,controls:1};
 var VID_BOOL_ATTRS={autoplay:1,loop:1,muted:1,playsinline:1,controls:1};
 function filterEditorClass(cls){
   return String(cls||'').trim().split(/\s+/).filter(function(tok){return /^fr-[a-z0-9_-]+$/i.test(tok);}).join(' ');
@@ -788,7 +841,8 @@ function mediaTag(it,style,alt){
   for(var i=0;i<n.attributes.length;i++){
     var a=n.attributes[i],nm=a.name.toLowerCase();
     if(nm==='src')continue;
-    if(!allow[nm]&&!/^data-[a-z0-9_-]+$/.test(nm))continue;
+    if(!Object.prototype.hasOwnProperty.call(allow,nm)&&!/^data-[a-z0-9_-]+$/.test(nm))continue;
+    if(nm==='preload'&&!/^(none|metadata|auto|)$/i.test(a.value))continue;
     if(alt!==undefined&&nm==='alt')continue;
     if(nm==='class'){
       var fc=filterEditorClass(a.value);
@@ -805,16 +859,20 @@ function mediaTag(it,style,alt){
     else o+=' '+nm+'="'+escA(zw(a.value))+'"';
   }
   if(alt!==undefined&&it.type==='img')o+=' alt="'+escA(alt)+'"';
-  var h=it.type==='video'
-    ?'<video style="'+style+'"'+o+'></video>'
-    :'<img style="'+style+'"'+o+'>';
-  var href=it.link?safeHref(it.link.href):'';
-  if(href){
-    var st=safeTarget(it.link.target);
-    var tgt=st==='_blank'?' target="_blank" rel="noopener noreferrer"':(st?' target="'+escA(st)+'"':'');
-    h='<a href="'+escA(href)+'"'+tgt+' style="text-decoration:none;">'+h+'</a>';
+  if(it.type==='video'){
+    if(!n.hasAttribute('controls'))o+=' controls';
+    if(!n.hasAttribute('playsinline'))o+=' playsinline';
+    var video='<video style="'+style+'"'+o+'></video>';
+    return video+(it.link?linked(it,'<span style="display:inline-block;font-size:13px;line-height:1.5;">영상 링크 열기</span>'):'');
   }
-  return h;
+  return '<img style="'+style+'"'+o+'>';
+}
+function linked(it,content){
+  var href=it.link?safeHref(it.link.href):'';
+  if(!href)return content;
+  var st=safeTarget(it.link.target);
+  var tgt=st==='_blank'?' target="_blank" rel="noopener noreferrer"':(st?' target="'+escA(st)+'"':'');
+  return '<a href="'+escA(href)+'"'+tgt+' style="text-decoration:none;">'+content+'</a>';
 }
 
 function build(){
@@ -828,7 +886,9 @@ function build(){
   var T=$('tone').value==='dark'
     ?{b1:'#2a2735',b2:'#1f1d28',bd:'#3d3850',meta:'#c9c3d6',sh:'rgba(0,0,0,0.30)'}
     :{b1:'#fbfaf6',b2:'#f1ede3',bd:'#d9d3c7',meta:'#6b655a',sh:'rgba(43,39,51,0.14)'};
-  var G='background-color:rgba(0,0,0,0.004);';
+  /* §7-7-1. 고정된 밝은 액자 제목에만 3차 A4를 적용한다. */
+  var titleColor=$('tone').value==='dark'?'color:'+T.meta+';'
+    :'color:transparent;text-shadow:0 0 0 '+T.meta+';background-color:rgba(0,0,0,0.004);';
   var pos=$('capPos').value, cs=$('capSize').value, ca=$('capAlign').value, cb=$('capBold').checked;
   var cc=$('capColor').value==='custom'?$('capCustom').value:($('capColor').value==='auto'?'':$('capColor').value);
   var imgStyle='max-width:100%;border:0;'+(r>0?'border-radius:'+r+'px;':'');
@@ -837,7 +897,10 @@ function build(){
     var text=useAlt?L(i):'';
     return text?text.replace(/\s*[\r\n]+\s*/g,' '):undefined;
   }
-  function tag(i){return mediaTag(items[i],imgStyle,A(i));}
+  function tag(i){
+    var it=items[i],media=mediaTag(it,imgStyle,A(i));
+    return it.type==='img'&&!L(i)?linked(it,media):media;
+  }
   function imgBox(i){return '<div style="text-align:center;font-size:0;line-height:0;">'+tag(i)+'</div>';}
   function captionHtml(t){
     return t.split('\n').map(function(line){
@@ -861,9 +924,9 @@ function build(){
     if(fr==='window'){
       var isAuto=!l, ttl=l||('FIG.'+(i<9?'0':'')+(i+1));
       var narrow=((m==='grid'||m==='flex')&&num('cols',3,1,6)>=4)||(m==='multi'&&n>=4);
-      var ttlStyle='display:table-cell;vertical-align:middle;text-align:left;padding:'+(narrow?'6px 8px;':'8px 12px 8px 0;')+'font-family:Consolas,Monaco,\'Courier New\',monospace;font-size:'+(narrow?'10px;':'11px;')+'font-weight:700;'+(isAuto?'letter-spacing:0.5px;':'')+'color:'+T.meta+';'+G;
+      var ttlStyle='display:table-cell;vertical-align:middle;text-align:left;padding:'+(narrow?'6px 8px;':'8px 12px 8px 0;')+'font-family:Consolas,Monaco,\'Courier New\',monospace;font-size:'+(narrow?'10px;':'11px;')+'font-weight:700;'+(isAuto?'letter-spacing:0.5px;':'')+titleColor;
       return '<div style="border:1px solid '+T.bd+';border-radius:8px;background:linear-gradient(180deg,'+T.b1+','+T.b2+');box-shadow:0 8px 20px '+T.sh+';">'
-        +'<div style="display:table;width:100%;border-bottom:1px solid '+T.bd+';background:linear-gradient(90deg,'+T.b2+','+T.b1+');">'
+        +'<div style="display:table;width:100%;border-radius:8px 8px 0 0;border-bottom:1px solid '+T.bd+';background:linear-gradient(90deg,'+T.b2+','+T.b1+');">'
         +(narrow?'':'<div style="display:table-cell;width:54px;vertical-align:middle;text-align:left;padding:8px 0 8px 12px;">'+dot('#BB6688')+dot('#CCAA88')+dot('#8888CC',1)+'</div>')
         +'<div style="'+ttlStyle+'">'+captionHtml(ttl)+'</div>'
         +'</div>'
@@ -871,16 +934,19 @@ function build(){
     }
     /* 넓은 칸은 원래 여백을 유지하고, 좁은 칸에서는 액자 폭에 비례해 줄인다. */
     return '<div style="padding:min(12px,10%);background:linear-gradient(170deg,'+T.b1+','+T.b2+');border:1px solid '+T.bd+';box-shadow:0 8px 22px '+T.sh+';">'
-      +(l?'<div style="padding:0 min(2px,2%) min(8px,8%);text-align:left;font-size:12px;font-weight:700;color:'+T.meta+';'+G+'">&#9656; '+captionHtml(l)+'</div>':'')
+      +(l?'<div style="padding:0 min(2px,2%) min(8px,8%);text-align:left;font-size:12px;font-weight:700;'+titleColor+'">&#9656; '+captionHtml(l)+'</div>':'')
       +'<div style="padding:min(6px,6.25%);border:1px solid '+T.bd+';background:linear-gradient(180deg,'+T.b2+','+T.b1+');text-align:center;font-size:0;line-height:0;">'+im+'</div></div>';
   }
+  function content(i){
+    var it=items[i],title=L(i),body=fr==='none'?withLab(title,imgBox(i)):framed(i);
+    if(it.type!=='img'||!it.link||!title)return body;
+    return linked(it,fr==='none'?'<div>'+body+'</div>':body);
+  }
   function single(i){
-    if(fr==='none')return '<div style="max-width:'+w+'px;margin:0 auto;">'+withLab(L(i),imgBox(i))+'</div>';
-    return '<div style="max-width:'+w+'px;margin:0 auto;">'+framed(i)+'</div>';
+    return '<div style="max-width:'+w+'px;margin:0 auto;">'+content(i)+'</div>';
   }
   function cell(i){
-    if(fr==='none')return '<div style="display:inline-block;width:'+cw+';margin:0 1%;vertical-align:top;">'+withLab(L(i),imgBox(i))+'</div>';
-    return '<div style="display:inline-block;width:'+cw+';margin:0 1%;vertical-align:top;">'+framed(i)+'</div>';
+    return '<div style="display:inline-block;width:'+cw+';margin:0 1%;vertical-align:top;">'+content(i)+'</div>';
   }
   var slotLabels=zw($('slotLabels').value).split('\n');
   function slot(i,h){
@@ -889,22 +955,23 @@ function build(){
       +(c?'<tr style="border:0;"><td style="border:1px solid;text-align:center;padding:8px 10px;font-size:12px;font-weight:700;">'+esc(c)+'</td></tr>':'')
       +'<tr style="border:0;"><td style="border:1px solid;text-align:center;vertical-align:top;height:'+h+'px;"></td></tr></tbody></table></div>';
   }
-  /* 격자(표) */
-  function pct(x){return Number(x.toFixed(4))+'%';}
-  function gridTable(rows,cols,wPct,maxPx){
-    var pad=Number((num('cellGap',6,0,40)/2).toFixed(1));
-    var ts='width:'+pct(wPct)+';'+(maxPx>0?'max-width:'+Number(maxPx.toFixed(2))+'px;':'')+'margin:0 auto;border-collapse:separate;border-spacing:0;border:0;table-layout:fixed;box-sizing:border-box;background:transparent;';
-    var tds='width:'+pct(100/cols)+';padding:'+pad+'px;border:0;vertical-align:top;text-align:center;box-sizing:border-box;background:transparent;';
-    return '<table style="'+ts+'">\n<tbody>\n'+rows.map(function(row){
-      var c=[];
-      for(var k=0;k<cols;k++){
-        var i=row[k];
-        if(i===undefined){c.push('<td style="'+tds+'"></td>');continue;}
-        var body=fr==='none'?withLab(L(i),imgBox(i)):framed(i);
-        c.push('<td style="'+tds+'">'+body+'</td>');
+  /* §6-5A, §11-1. 사진을 표 칸에 넣지 않고 행마다 같은 열 너비를 유지한다. */
+  function fixedGrid(){
+    var count=num('cols',3,1,6),pad=num('cellGap',6,0,40)/2;
+    var width=num('widthPct',100,30,100),limit=num('maxPx',0,0);
+    var box='width:'+width+'%;'+(limit?'max-width:'+limit+'px;':'')+'margin:0 auto;';
+    var alignment=$('lastRow').value==='center'?'center':'flex-start';
+    var row='display:inline-flex;width:100%;vertical-align:top;align-items:flex-start;justify-content:'+alignment+';';
+    var style='box-sizing:border-box;min-width:0;max-width:100%;flex:0 1 '+Number((100/count).toFixed(5))+'%;padding:'+pad+'px;text-align:center;';
+    var rows=[];
+    for(var start=0;start<items.length;start+=count){
+      var cells=[];
+      for(var k=start;k<Math.min(start+count,items.length);k++){
+        cells.push('<div style="'+style+'">'+content(k)+'</div>');
       }
-      return '<tr style="border:0;box-sizing:border-box;background:transparent;">\n'+c.join('\n')+'\n</tr>';
-    }).join('\n')+'\n</tbody>\n</table>';
+      rows.push('<div><div style="'+row+'">'+cells.join('\n')+'</div></div>');
+    }
+    return '<div style="'+box+'">'+rows.join('\n')+'</div>';
   }
   /* 아카라이브 가이드 8-1A. 같은 폭을 유지하면서 본문이 좁아지면 줄바꿈한다. */
   function responsiveGrid(){
@@ -916,7 +983,7 @@ function build(){
     var basis=count===1?'100%':'max(124px,calc((100% - '+gap*(count-1)+'px) / '+count+'))';
     var style='box-sizing:border-box;min-width:0;max-width:100%;flex:0 1 '+basis+';';
     return '<div style="'+box+'"><div style="'+row+'">\n'+items.map(function(it,i){
-      return '<div style="'+style+'">'+(fr==='none'?withLab(L(i),imgBox(i)):framed(i))+'</div>';
+      return '<div style="'+style+'">'+content(i)+'</div>';
     }).join('\n')+'\n</div></div>';
   }
   var blocks=[],html='';
@@ -927,19 +994,10 @@ function build(){
   }else if(m==='flex'){
     if(items.length)html=responsiveGrid();
   }else if(m==='grid'){
-    if(items.length){
-      var C=num('cols',3,1,6), wp=num('widthPct',100,30,100), mp=num('maxPx',0,0), chunks=[];
-      for(var i=0;i<items.length;i+=C){var ch=[];for(var k=i;k<Math.min(i+C,items.length);k++)ch.push(k);chunks.push(ch);}
-      var last=chunks[chunks.length-1];
-      if(last.length<C&&$('lastRow').value==='center'){
-        var t=[];if(chunks.length>1)t.push(gridTable(chunks.slice(0,-1),C,wp,mp));
-        var ratio=last.length/C;t.push(gridTable([last],last.length,wp*ratio,mp>0?mp*ratio:0));
-        html=t.join('\n');
-      }else html=gridTable(chunks,C,wp,mp);
-    }
+    if(items.length)html=fixedGrid();
   }else if(m==='multi'){
     for(var j=0;j<items.length;j+=n){
-      var cs2='';for(var q=j;q<Math.min(j+n,items.length);q++)cs2+=cell(q);blocks.push('<div style="text-align:center;">'+cs2+'</div>');
+      var cs2='';for(var q=j;q<Math.min(j+n,items.length);q++)cs2+=cell(q);blocks.push('<div style="text-align:center;font-size:0;">'+cs2+'</div>');
     }
     html=blocks.join(joinSep);
   }else{
@@ -982,10 +1040,12 @@ function preview(html){
     var idx=i+1;
     /* 번호와 드래그 영역은 복사 결과와 분리된 미리보기 DOM에만 붙인다. */
     m.removeAttribute('data-pi');m.setAttribute('draggable','false');
-    var mediaBox=m.parentElement;
-    if(mediaBox.tagName==='A'){mediaBox.draggable=false;mediaBox=mediaBox.parentElement;}
-    var cell=m.closest('td')||mediaBox.parentElement;
-    if(!m.closest('td')&&$('frame').value!=='none')cell=cell.parentElement;
+    var link=m.closest('a'),mediaBox=m.parentElement;
+    if(link)link.draggable=false;
+    if(mediaBox===link)mediaBox=link.parentElement;
+    var cell=mediaBox.parentElement;
+    if(link&&link!==m.parentElement)cell=link.parentElement;
+    else if($('frame').value!=='none')cell=cell.parentElement;
     if(state.items[i]){
       cell.setAttribute('data-pi',state.items[i].id);
       mediaBox.classList.add('pv-media');
@@ -1010,7 +1070,7 @@ function preview(html){
       function fail(){
         if(done||!m.isConnected)return;done=true;
         var ph=document.createElement('div');ph.className='ph';ph.style.borderRadius=m.style.borderRadius;
-        ph.innerHTML='움짤 '+idx+'<br>(미리보기에서 안 보임)';
+        ph.innerHTML='영상 '+idx+'<br>(미리보기에서 안 보임)';
         m.replaceWith(ph);
       }
       m.addEventListener('error',fail);
@@ -1120,7 +1180,10 @@ function lint(m,n){
     lines.push('<span class="warn">⚠ 빈 칸 방식은 가이드에서 실험 단계예요. 저장 후 칸 높이가 유지되는지 확인해 주세요.</span>');
   }else if(imgs.length){
     var vids=imgs.filter(function(x){return x.type==='video';}).length;
-    lines.push('그림 '+imgs.length+'장'+(vids?' (움짤 '+vids+'개 포함)':'')+(state.emoticons?' · 아카콘 '+state.emoticons+'개 제외':''));
+    lines.push('그림 '+imgs.length+'장'+(vids?' (영상 '+vids+'개 포함)':'')+(state.emoticons?' · 아카콘 '+state.emoticons+'개 제외':''));
+    if(vids)lines.push('같은 글에 올린 영상 주소를 권장해요. 외부 영상은 차단될 수 있으니 저장 후 재생 버튼과 반복 여부를 확인하세요.');
+    var noLabel=imgs.filter(function(it){return it.type==='img'&&it.link&&!zw(it.caption||'').trim();}).length;
+    if(noLabel)lines.push('<span class="warn">⚠ 사진 링크 '+noLabel+'개에 목적지 설명이 없어요. 사진 목록에 글자를 적으면 사진과 함께 연결돼요.</span>');
   }
   if(left&&!$('zwjFix').checked)lines.push('<span class="warn">⚠ 결합 이모지(ZWJ) '+left+'곳 — 게시물 등록이 막힐 수 있어요. \'결합 이모지 자동 제거\'를 켜 주세요.</span>');
   else if(left)lines.push('<span class="warn">⚠ 결과 HTML에 결합 이모지(ZWJ) '+left+'곳이 남아 있어요 (URL 등). 아카라이브 등록이 막힐 수 있으니 주소를 확인해 주세요.</span>');
@@ -1135,14 +1198,14 @@ function lint(m,n){
   if(httpCnt)lines.push('<span class="warn">⚠ http:// 주소 '+httpCnt+'개가 있어요. 아카라이브(HTTPS)에서 차단될 수 있으니 https://를 권장해요.</span>');
   var srcCnt=m==='slot'?0:imgs.filter(function(x){return x.hadSource;}).length;
   var multiSrcCnt=m==='slot'?0:imgs.filter(function(x){return x.multiSource;}).length;
-  if(srcCnt)lines.push('움짤의 &lt;source&gt; 태그 '+srcCnt+'개는 가이드 규칙에 따라 &lt;video src&gt;로 정리했어요.'+(multiSrcCnt?' (복수 형식 중 첫 주소 사용)':''));
+  if(srcCnt)lines.push('영상 '+srcCnt+'개의 &lt;source&gt;를 &lt;video src&gt;로 정리했어요.'+(multiSrcCnt?' (첫 번째 사용 가능한 주소 선택)':''));
   var inCell=m==='slot'?0:imgs.filter(function(x){return x.inCell;}).length;
-  if(inCell&&m!=='grid')lines.push('원본에서 표 칸 안에 있던 그림 '+inCell+'장은 표 밖으로 꺼내 다시 배치돼요.');
+  if(inCell)lines.push('원본에서 표 칸 안에 있던 그림 '+inCell+'장은 표 밖으로 꺼내 다시 배치돼요.');
   if(m==='flex'&&imgs.length){
     lines.push('반응형 격자는 본문 폭에 따라 열 수가 달라져요. 저장 후 PC와 모바일에서 배치를 확인해 주세요. 넓은 화면에서도 한 줄에 한 장씩 나오면 ‘여러 장씩’을 사용해 주세요.');
   }
   if(m==='grid'&&imgs.length){
-    lines.push('<span class="warn">⚠ 격자(표) 방식은 저장 뒤 PC·모바일에서 열 폭을 확인해 주세요. 열이 어긋나면 표 없는 \'반응형 격자\'나 \'여러 장씩\'을 사용해 주세요.</span>');
+    lines.push('고정 격자는 열 수를 유지해요. 저장 후 모바일에서 사진이 너무 작으면 열 수를 줄이거나 반응형 격자를 사용하세요.');
     var C=num('cols',3,1,6);if(C>=4)lines.push('<span class="warn">⚠ '+C+'열이면 휴대폰(360px)에서 장당 약 '+Math.round(360*num('widthPct',100,30,100)/100/C)+'px로 작아져요.</span>');
   }
   if(m==='multi'&&n>=4&&imgs.length)lines.push('<span class="warn">⚠ 한 줄 '+n+'장이면 휴대폰(360px)에서 장당 약 '+Math.round(360*(100/n-3)/100)+'px로 작아져요.</span>');
