@@ -1103,7 +1103,7 @@ function fixedGridSettings(){
     return 'max(1px,min('+sizes.join(',')+'))';
   }
   return {cols:cols,width:width,limit:limit,gap:gap,padding:padding,captionSize:captionSize,fit:fit,start:$('gridFit').value==='start',
-    compact:cols>=4||estimate(280).inner<80||estimate(208).inner<62,mobile:estimate(360)};
+    compact:cols>=4||estimate(280).inner<80||estimate(208).inner<62,estimate:estimate};
 }
 /* §7-9. 선택 항목만 인라인으로 내보내고 기본 글꼴은 기존 스타일을 따른다. */
 function captionFont(id){
@@ -1139,7 +1139,8 @@ function build(){
   var grid=m==='grid'?fixedGridSettings():null;
   var r=num('radius',20,0), w=num('maxw',520,100), g=num('gap',20,0);
   var n=num('perrow',2,2,6);
-  var cw=(Math.round((100/n-3)*10)/10)+'%';
+  var cellPct=Math.round((100/n-3)*10)/10;
+  var cw=cellPct+'%';
   var spacer=g>0?'<div style="height:'+g+'px;font-size:0;line-height:0;">&nbsp;</div>':'';
   var joinSep=spacer?'\n'+spacer+'\n':'\n';
   var fr=$('frame').value, useAlt=$('useAlt').checked;
@@ -1361,7 +1362,7 @@ function build(){
     $('outInfo').textContent=items.length+'장 · '+html.length.toLocaleString()+'자';
   }
   preview(html);
-  lint(m,n,grid);
+  lint(m,n,grid,cellPct);
   saveOpts();
 }
 
@@ -1548,7 +1549,11 @@ seg('pvView',function(v){$('canvas').classList.toggle('mobile',v==='mobile');});
 seg('pvTheme',function(v){$('stage').classList.toggle('dark',v==='dark');});
 
 /* ───────── 점검 메시지 ───────── */
-function lint(m,n,grid){
+function lint(m,n,grid,cellPct){
+  /* 360px 본문에서 전시 배경의 좌우 padding:min(20px,4%)을 먼저 제외한다. */
+  var bodyWidth=360,backdrop=$('showBackdrop').checked;
+  if(backdrop)bodyWidth-=2*Math.min(20,bodyWidth*0.04);
+  function widthPx(value){return backdrop?Number(value.toFixed(1)):Math.round(value);}
   var cnt=function(s){return (String(s).match(ZWJ_RE)||[]).length;};
   var imgs=state.items;
   var zc=($('useDetails').checked?cnt($('sum').value):0)+(m==='slot'?cnt($('slotLabels').value):0);
@@ -1592,13 +1597,14 @@ function lint(m,n,grid){
     lines.push('반응형 격자는 본문 폭에 따라 열 수가 달라져요. 저장 후 PC와 모바일에서 배치를 확인해 주세요. 넓은 화면에서도 한 줄에 한 장씩 나오면 ‘여러 장씩’을 사용해 주세요.');
   }
   if(grid&&imgs.length){
-    var mobile=grid.mobile;
-    if(mobile.space<grid.gap)lines.push('본문 폭 360px 기준으로 사진 사이 간격을 '+grid.gap+'px에서 약 '+Number(mobile.space.toFixed(1))+'px로 줄여요.');
-    if(grid.cols>=4||mobile.inner<64)lines.push('<span class="warn">⚠ 본문 폭 360px에서 액자를 포함한 한 칸의 안쪽 폭은 약 '+Math.round(mobile.inner)+'px예요. 사진이나 글자가 작으면 열 수를 줄이거나 반응형 격자를 사용하세요.</span>');
+    var mobile=grid.estimate(bodyWidth),gapPx=Number(mobile.space.toFixed(1));
+    /* 배경 여백으로 생긴 미세한 차이가 표시 단위에서 같아지면 축소 안내를 생략한다. */
+    if((backdrop?gapPx:mobile.space)<grid.gap)lines.push('본문 폭 360px 기준으로 사진 사이 간격을 '+grid.gap+'px에서 약 '+gapPx+'px로 줄여요.');
+    if(grid.cols>=4||mobile.inner<64)lines.push('<span class="warn">⚠ 본문 폭 360px에서 액자를 포함한 한 칸의 안쪽 폭은 약 '+widthPx(mobile.inner)+'px예요. 사진이나 글자가 작으면 열 수를 줄이거나 반응형 격자를 사용하세요.</span>');
     else lines.push('고정 격자는 열 수를 유지해요. 저장 후 PC와 모바일에서 배치를 확인하세요.');
     if(grid.compact&&$('frame').value==='window')lines.push('좁은 칸에서도 제목을 읽을 수 있도록 창 프레임의 상단 점 장식을 생략했어요.');
   }
-  if(m==='multi'&&n>=4&&imgs.length)lines.push('<span class="warn">⚠ 한 줄 '+n+'장이면 휴대폰(360px)에서 장당 약 '+Math.round(360*(100/n-3)/100)+'px로 작아져요.</span>');
+  if(m==='multi'&&n>=4&&imgs.length)lines.push('<span class="warn">⚠ 한 줄 '+n+'장이면 휴대폰(360px)에서 장당 약 '+widthPx(bodyWidth*cellPct/100)+'px로 작아져요.</span>');
   if((m==='flex'&&num('cols',3,1,6)>=4||m==='multi'&&n>=4)&&imgs.length&&$('frame').value==='window'){
     lines.push('4열 이상 창 프레임은 모바일 좁은 폭을 고려해 상단 점 장식을 생략했어요.');
   }
