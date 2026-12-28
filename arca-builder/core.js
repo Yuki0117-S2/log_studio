@@ -233,11 +233,110 @@
         q.getAll('key').length===1&&q.get('key')?.trim()?src:'';
     }catch(_){return '';}
   }
+  // CSS18 R-C → R-B. Split at top-level commas only (gradients and signed URLs can contain commas).
+  function layers(value){
+    const parts=[];
+    mapDeclarations(value,(_,part)=>{parts.push(part.trim());},',');
+    return parts;
+  }
+  function frontCover(value){
+    const parts=layers(value);
+    if(parts.length!==2||!/^linear-gradient\(/i.test(parts[0]))return null;
+    const url=/^url\((["'])([^"']+)\1\)$/i.exec(parts[1]);
+    const src=url&&arcaPhoto(url[2]);
+    return src?{src,gradient:parts[0]}:null;
+  }
+  function photoIdentity(src){
+    // Do not guess between different files, crop options or other query parameters.
+    const at=src.indexOf('?');
+    return src.slice(0,at+1)+src.slice(at+1).split('&').filter(p=>!/^(?:key|expires)=/.test(p)).join('&');
+  }
+  function planCoverSplit(model,rec,cover,hiddenPhotos){
+    const el=rec.el,st=el.style;
+    const reason='이 배치는 직접 분리하세요. 바깥에는 사진을 두고 안쪽에 그라데이션을 넣어 주세요.';
+    if(!['div','span'].includes(rec.tag)||rec.implicit||rec.closeStart<rec.openEnd||
+       el.closest('pre,code,summary,svg,math')||el.classList.length||
+       !['block','inline-block',...(rec.tag==='div'?['']:[])].includes(st.display))return {reason};
+    const key=photoIdentity(cover.src);
+    const candidates=[...hiddenPhotos.keys()].filter(src=>photoIdentity(src)===key);
+    if(candidates.length!==1)return {reason:candidates.length?
+      '같은 파일에 보관 주소가 여러 개예요. 사용할 0×0 원본을 확인하고 주소를 하나로 맞추세요.':
+      '같은 사진의 보관용 img가 필요해요. 같은 글의 현재 src를 사용하고 너비·높이를 모두 0px로 지정하세요.'};
+    const src=candidates[0];
+    const stored=hiddenPhotos.get(src).find(r=>isStoredPhoto(r.el)&&arcaPhoto(r.el.getAttribute('src'))===src);
+    if(!stored)return {reason:'보관용 사진의 원본 주소를 먼저 연결해 주세요.'};
+    const current=stored.el.getAttribute('src').trim();
+    const updated=cover.src!==src;
+    const raw=el.getAttribute('style')||'';
+    if(!st.backgroundImage||frontCover(st.backgroundImage)?.src!==cover.src||
+       /(?:\b(?:var|env)\s*\(|\b(?:background-blend-mode|padding-inline|padding-block|writing-mode|aspect-ratio|all)\s*:)/i.test(raw)||
+       [...st].some(p=>/^padding-(?:inline|block)(?:-|$)/.test(p))||
+       st.position||st.height==='0px'||st.maxHeight||st.minHeight&&st.minHeight!=='0px'||
+       st.height&&!/^(?:auto|[\d.]+px)$/.test(st.height))return {reason};
+    const padded=side=>st['padding'+side]&&st['padding'+side]!=='0px';
+    const explicitHeight=st.height&&st.height!=='auto';
+    if(st.boxSizing!=='border-box'&&(
+       (st.width&&st.width!=='auto'||st.maxWidth||st.minWidth)&&(padded('Left')||padded('Right'))||
+       explicitHeight&&(padded('Top')||padded('Bottom'))))return {reason};
+    // The test card already has a full-width inner div providing its aspect ratio.
+    // Reuse that plain box, otherwise wrap the original body without reserializing it.
+    const child=el.firstElementChild;
+    const reuse=child&&rec.tag==='div'&&child.localName==='div'&&el.childElementCount===1&&
+      ![...el.childNodes].some(n=>n!==child&&n.textContent.trim())&&
+      !explicitHeight&&!['Top','Bottom','Left','Right'].some(padded)&&
+      !child.classList.length&&[...child.style].every(p=>/^(?:padding-.+|line-height|font-size)$/.test(p));
+    const inside=reuse?model.byId.get(child.getAttribute(model.attr)):null;
+    if(reuse&&(!inside||inside.implicit||inside.start<rec.openEnd||inside.end>rec.closeStart))return {reason};
+    const outer=el.ownerDocument.createElement('div').style;
+    const inner=el.ownerDocument.createElement('div').style;
+    if(!inside&&rec.tag==='span')inner.display='block';
+    if(explicitHeight){inner.height='100%';inner.boxSizing='border-box';}
+    const moved=/^(?:background(?:-(?:image|position(?:-x|-y)?|size|repeat|attachment|origin|clip|color))?|padding(?:-top|-left|-right|-bottom)?)$/;
+    for(const prop of st){
+      const value=st.getPropertyValue(prop),priority=st.getPropertyPriority(prop);
+      if(/^border-.+-radius$/.test(prop))inner.setProperty(prop,value,priority);
+      if(!moved.test(prop))continue;
+      if(prop==='background-image'){
+        outer.setProperty(prop,'url("'+current+'")',priority);
+        inner.setProperty(prop,cover.gradient,priority);
+      }else if(prop==='background-color')outer.setProperty(prop,value,priority);
+      else if(prop.startsWith('padding-')){
+        // Keep an explicit zero on the outer box. It must not reset the reused child's ratio padding.
+        (inside?outer:inner).setProperty(prop,value,priority);
+      }else{
+        const parts=layers(value);
+        if(parts.length>2||parts.some(v=>/^(?:inherit|unset|revert|initial)$/.test(v)))return {reason};
+        outer.setProperty(prop,parts[1]||parts[0],priority);
+        inner.setProperty(prop,parts[0],priority);
+      }
+    }
+    if(!inner.backgroundImage||!outer.backgroundImage)return {reason};
+    const keep=mapDeclarations(raw,(name,part)=>moved.test(name)?'':part);
+    const join=(original,css)=>original.trim().replace(/;?$/,original.trim()?';':'')+css;
+    const photo=join(keep,outer.cssText);
+    const paint=join(inside?.el.getAttribute('style')||'',inner.cssText);
+    return {updated,photo,paint,inside:inside?.id};
+  }
+  function splitCover(model,issue){
+    const rec=model.byId.get(issue.id),plan=issue.cover;
+    if(!rec||!plan)return null;
+    const open=openingWith(rec,{style:plan.photo});
+    const inner=plan.inside&&model.byId.get(plan.inside);
+    const body=inner?
+      model.source.slice(rec.openEnd,inner.start)+openingWith(inner,{style:plan.paint})+model.source.slice(inner.openEnd,rec.closeStart):
+      '<'+rec.tag+' style="'+escape(plan.paint)+'">'+model.source.slice(rec.openEnd,rec.closeStart)+'</'+rec.tag+'>';
+    return patch(model.source,rec.start,rec.closeStart,open+body);
+  }
   function backgroundPhoto(el){
     if(!['div','span','summary'].includes(el.localName))return '';
-    // CSSOM expands background shorthand. Allow one URL, never a list or a nested function.
-    const match=/^url\((["'])([^"']+)\1\)$/i.exec(el.style.backgroundImage);
-    return match?arcaPhoto(match[2]):'';
+    // The only two-layer exception is the CSS18-D1 door on a details title.
+    // Match CSSOM's full, normalized layer list, including both opaque stops.
+    const image=el.style.backgroundImage;
+    const match=/^url\((["'])([^"']+)\1\)$/i.exec(image);
+    if(match)return arcaPhoto(match[2]);
+    if(!el.matches('details > summary:first-of-type'))return '';
+    const door=/^url\((["'])([^"']+)\1\),\s*linear-gradient\((rgb\(\d{1,3},\s*\d{1,3},\s*\d{1,3}\)),\s*\3\)$/i.exec(image);
+    return door?arcaPhoto(door[2]):'';
   }
   function tableLayout(el){
     for(let p=el;p;p=p.parentElement)if(/^(inline-)?table$/.test(p.style.display))return true;
@@ -250,8 +349,8 @@
        image.closest('td,th')||tableLayout(parent))return 860;
     return Math.max(860,2*parseFloat(parent.style.width));
   }
-  function checkPhotoLayout(el,rec,add){
-    if(el.closest('table')||tableLayout(el))add(rec,'warn','표나 display:table 안의 배경 사진은 모바일에서 잘릴 수 있어요. 표 밖에서 배치하고 폭을 확인하세요.');
+  function checkPhotoLayout(el,rec,add,shared){
+    if(shared&&(el.closest('table')||tableLayout(el)))add(rec,'warn','표나 display:table 안의 배경 사진은 모바일에서 잘릴 수 있어요. 표 밖에서 배치하고 폭을 확인하세요.');
     // CSS16 uses inline icons, ratio boxes and a separate title strip, not a cover overlay.
     if(el.localName==='span'){
       if(!['block','inline-block'].includes(el.style.display))
@@ -269,16 +368,26 @@
     const outer=el.parentElement;
     const corners=node=>['TopLeft','TopRight','BottomLeft','BottomRight'].map(k=>node.style['border'+k+'Radius']||'0px').join('|');
     const outerPaint=outer&&(outer.style.backgroundColor||outer.style.backgroundImage);
+    const zeroOrUnset=value=>!value||value==='0px';
+    const insetRing=outerPaint&&outer.localName==='div'&&corners(outer)==='26px|26px|26px|26px'&&
+      corners(el)==='24px|24px|24px|24px'&&['Top','Right','Bottom','Left'].every(side=>
+        outer.style['padding'+side]==='2px'&&zeroOrUnset(el.style['margin'+side])&&
+        (outer.style['border'+side+'Style']==='none'||zeroOrUnset(outer.style['border'+side+'Width'])));
     if(layers.some(layer=>corners(layer)!==corners(el))||
-       (outerPaint&&outer.children.length===1&&corners(outer)!==corners(el)))
+       (outerPaint&&outer.children.length===1&&!insetRing&&corners(outer)!==corners(el)))
       add(rec,'warn','사진과 안쪽 그라데이션, 바깥 배경의 둥근 모서리 값을 맞춰 주세요.');
   }
   function isFloatLayer(el){
     const st=el?.style;
     return st?.cssFloat==='left'&&st.width==='100%'&&st.marginRight==='-100%';
   }
-  function checkFloat(el,rec,add){
+  function checkFloat(el,rec,add,shared){
     if(el.style.cssFloat==='none'||el.closest('summary'))return;
+    const nextFold=el.nextElementSibling;
+    if(nextFold?.matches('details')&&parseFloat(nextFold.querySelector(':scope > summary + *')?.style.marginBottom)<0){
+      add(rec,'warn','역방향 접기 앞에 float가 있어요. 본문이 숨지 않을 수 있으니 앞 요소를 일반 블록으로 바꿔 보세요.','compat');
+      return;
+    }
     if(isFloatLayer(el)){
       // Report a two-state pair once, on its first layer.
       const next=el.nextElementSibling,prev=el.previousElementSibling;
@@ -293,7 +402,7 @@
         return;
       }
     }
-    add(rec,'warn','접기 제목 밖의 float 배치는 모바일에서 줄바꿈과 겹침을 확인하세요.');
+    if(shared)add(rec,'warn','접기 제목 밖의 float 배치는 모바일에서 줄바꿈과 겹침을 확인하세요.');
   }
   function checkSummaryOverlap(el,rec,add){
     if(el.parentElement?.localName!=='details'||el.previousElementSibling?.localName!=='summary')return;
@@ -301,7 +410,7 @@
     const height=el.previousElementSibling.style.height,margin=el.style.marginTop;
     const size=/^([\d.]+)([a-z]+)$/i.exec(height),overlap=/^-([\d.]+)([a-z]+)$/i.exec(margin);
     if(size&&overlap&&size[2]===overlap[2]&&Number(size[1])>0&&Number(overlap[1])>=Number(size[1]))
-      add(rec,'warn','겹친 표시가 접기 제목의 터치를 가릴 수 있어요. 닫기 글자를 겹치지 않는 곳에 두고 표시와 제목을 각각 눌러 보세요.');
+      add(rec,'warn','겹친 표시가 접기 제목의 터치를 가릴 수 있어요. 닫기 글자를 겹치지 않는 곳에 두고 표시와 제목을 각각 눌러 보세요.','compat');
   }
   function expiryInfo(value,now=Date.now()){
     try{const raw=new URL(normalizeUrl(value)).searchParams.get('expires');if(!raw||!/^\d+$/.test(raw))return null;const at=Number(raw)*1000;if(!Number.isFinite(at)||at>8640000000000000)return null;return {at,expired:at<=now};}catch(_){return null;}
@@ -408,16 +517,16 @@
   }
   // Inspect declarations before CSSOM expands grid/flow shorthands and aliases.
   // Only split at the top level. A string, URL or comment may contain delimiters.
-  function mapDeclarations(css,visit){
+  function mapDeclarations(css,visit,delimiter=';'){
     let from=0,depth=0,quote='',result='';
     for(let i=0;i<=css.length;i++){
       const c=css[i];
-      if(i===css.length||(!quote&&!depth&&c===';')){
+      if(i===css.length||(!quote&&!depth&&c===delimiter)){
         const part=css.slice(from,i);
         const plain=part.replace(/\/\*[\s\S]*?\*\//g,'');
         const name=plain.slice(0,Math.max(0,plain.indexOf(':'))).trim().toLowerCase();
         const mapped=visit(name,part);
-        if(mapped)result+=mapped+(c===';'?';':'');
+        if(mapped)result+=mapped+(c===delimiter?delimiter:'');
         from=i+1;
       }else if(c==='\\')i++;
       else if(quote){if(c===quote)quote='';}
@@ -518,11 +627,69 @@
     if(st.getPropertyValue('padding-inline-start')||st.getPropertyValue('padding-inline-end')||st.getPropertyValue('border-inline-start-width')||st.getPropertyValue('margin-inline-start')||st.getPropertyValue('margin-inline-end'))warn('가로 여백이나 테두리가 사라질 수 있어요. 좌우 방향을 직접 지정하세요.');
     if(tag==='table'&&st.tableLayout==='fixed')warn('table-layout:fixed가 사라지면 칸 너비가 달라질 수 있어요.');
   }
-  function analyze(model) {
+  // CSS16 A2 and CSS17-I4 move the check, handle and rail by the same distance.
+  // A displaced ordinary text shadow must still reach the contrast checker.
+  function switchMark(el){
+    if(!el?.matches('span')||el.children.length||el.textContent.trim()!=='✓'||el.style.height!=='24px')return null;
+    const rail=el.parentElement, layer=rail?.parentElement, title=layer?.previousElementSibling;
+    if(!title?.matches('details > summary')||layer.style.height!=='0px'||rail.style.height!=='30px')return null;
+    const pad=title.style.paddingBottom;
+    if(pad!=='10px'&&pad!=='12px')return null;
+    const offset='-'+(30+parseInt(pad,10))+'px';
+    const moves=shadow=>{
+      // CSSOM normalizes a single shadow to a color and 2–4 lengths.
+      // Allow an explicit named color, never an inherited or transparent one.
+      const parts=shadow.match(/rgb\([^)]*\)|\S+/g)||[];
+      const ink=parts[0]==='0px'?parts.pop():parts.shift();
+      if(!ink||!/^(?:rgb\(\d{1,3},\s*\d{1,3},\s*\d{1,3}\)|[a-z]+)$/i.test(ink)||
+         /^(?:currentcolor|inset|transparent|none|inherit|unset|revert|initial)$/i.test(ink))return false;
+      return parts.length>=2&&parts.length<=4&&parts[0]==='0px'&&parts[1]===offset&&parts.slice(2).every(v=>v==='0px');
+    };
+    return moves(el.style.textShadow)&&moves(el.style.boxShadow)&&moves(rail.style.boxShadow)?title:null;
+  }
+  function checkInteraction(el,rec,compat){
+    if(el.localName==='span'&&el.style.textShadow){
+      const title=switchMark(el);
+      if(title)compat(rec,title.querySelector('br')?
+        '두 줄 스위치에서 켜짐과 꺼짐 손잡이가 함께 보일 수 있어요. 제목을 한 줄로 줄이거나 일반 접기를 사용하세요.':
+        '그림자 스위치는 제목이 두 줄로 바뀌면 손잡이가 겹칠 수 있어요. 한 줄 높이와 아래 여백을 확인하세요.');
+    }
+    if(el.localName!=='details')return;
+    let depth=1;
+    for(let p=el.parentElement?.closest('details');p&&depth<=9;p=p.parentElement?.closest('details'))depth++;
+    if(depth===9)compat(rec,'9겹 접기는 PC 다크에서 첫 단계부터 체크가 다른 칸에 겹친 사례가 있어요. 단계 문구와 닫기 위치를 확인하세요.');
+    if(depth===1&&el.querySelector('details')&&[...el.querySelectorAll('[style]')].some(isFloatLayer))
+      compat(rec,'겹친 단계에서 가려진 문구까지 복사될 수 있어요. 복사할 결과는 별도 문단에 두고 평문으로 확인하세요.');
+  }
+  function checkPhotoEffects(el,rec,src,compat,shared){
+    if(shared&&el.localName!=='img'&&el.style.backgroundAttachment.split(',').some(v=>v.trim()==='fixed'))
+      compat(rec,'고정 배경은 PC 웹에서만 확인했어요. 공식 앱에서는 배경이 본문과 함께 이동할 수 있어요.');
+    if(!src||!el.closest('details')||el.closest('summary'))return;
+    try{
+      if(!/\.webp$/i.test(new URL(src,'https://arca.live/').pathname))return;
+    }catch(_){return;}
+    // A visible image can be presented as a player. Only the background
+    // samples tested the one-shot END frame and transparent cover.
+    if(el.localName==='img'){
+      compat(rec,'접기 안의 일반 WebP 이미지는 재생 버튼이나 정지 화면이 먼저 보일 수 있어요. 펼칠 때마다 자동으로 처음부터 재생된다고 안내하지 마세요.');
+      return;
+    }
+    const layer=el.style.marginTop.startsWith('-')?el:el.parentElement;
+    const height=layer?.style.height;
+    if(height&&height!=='0px'&&layer.style.marginTop==='-'+height&&layer.previousElementSibling?.textContent.trim()){
+      compat(rec,shared?
+        'WebP 덮개보다 결과 문구가 먼저 보인 공식 앱 사례가 있어요. 정답이나 반전은 덮개 아래에 두지 마세요.':
+        'WebP 덮개가 처음부터 결과를 완전히 가린다는 보장은 없어요. 먼저 보여도 되는 문구에만 사용하세요.');
+    }
+    compat(rec,'접기 안의 WebP가 1회형이면 중간에 닫고 다시 열 때 END가 보일 수 있어요. 일시 정지나 재시작을 보장하지 않아요.');
+  }
+  function analyze(model,target='shared') {
+    const shared=target!=='pc';
     const issues = [];
     let videoNotice=false;
-    const photos=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
-    const add = (r,level,message) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0)});
+    const photos=[],covers=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
+    const add = (r,level,message,kind) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0),...(kind?{kind}:{})});
+    const compat=(r,message)=>add(r,'warn',message,'compat');
     for(const {rec,message} of model.diagnostics)add(rec,'warn',message);
     // Scan authored text so even entity spellings and text outside an element have exact locations.
     for(const match of model.source.matchAll(/\u200d|&zwj;|&#0*8205(?!\d);?|&#[xX]0*200[dD](?![\da-fA-F]);?/g)){
@@ -571,7 +738,7 @@
           if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙어 반복 재생될 수 있어요.');
           if(!el.hasAttribute('muted'))add(rec,'warn','저장 후 muted가 다시 붙을 수 있어요. 소리가 필요하면 재생 후 음소거를 해제하도록 안내하세요.');
           if(el.hasAttribute('poster'))add(rec,'warn','지정한 포스터 대신 첫 프레임이 보일 수 있어요. 필수 대표 그림은 영상 밖에도 넣으세요.');
-          if(!videoNotice){videoNotice=true;add(rec,'warn','앱에서는 전체 화면 버튼이 비활성화될 수 있어요. 본문 폭에서 자막을 확인하고 재생·음소거 해제 방법을 안내하세요.');}
+          if(shared&&!videoNotice){videoNotice=true;compat(rec,'앱에서는 전체 화면 버튼이 비활성화될 수 있어요. 본문 폭에서 자막을 확인하고 재생·음소거 해제 방법을 안내하세요.');}
           if(src&&!/(^|\.)arca\.live$/i.test(new URL(src).hostname))add(rec,'warn','외부 MP4는 차단될 수 있어요. 같은 글에 영상을 올리고 전체 주소를 사용하세요.');
           const poster=el.getAttribute('poster');
           if(poster&&(!mediaUrl(poster)||expiryInfo(poster)?.expired))add(rec,'warn','대표 이미지 주소와 만료 시각을 확인하세요.');
@@ -594,6 +761,7 @@
       const authoredWrap=prepareLayout(el,rec,add);
       if(authoredWrap||(el.style.flexDirection&&el.style.flexWrap)||(el.style.alignContent&&el.style.justifyContent))layoutTargets.push(el);
       checkPersistence(el,tag,rec,add);
+      checkInteraction(el,rec,compat);
       for(const a of [...el.attributes]) {
         const name=a.name.toLowerCase(),value=a.value;
         if(name===model.attr)continue;
@@ -602,11 +770,11 @@
         if(['href','src','poster'].includes(name)&&!safeUrl(value,name==='href'?'link':'media')){add(rec,'error',`${name}: 공개 HTTP(S) 주소가 필요해요. 임시 파일·data 주소와 실행 주소는 내보내지 않아요.`);el.removeAttribute(name);}
         else if(name==='href'&&value.trim().startsWith('//'))el.setAttribute(name,normalizeUrl(value));
         else if(['src','href'].includes(name)&&/^http:/i.test(value))add(rec,'warn','외부 주소에는 HTTPS 사용을 권장해요.');
-        if(name==='class')window.ArcaSite.filter(el,rec,add);
+        if(name==='class')window.ArcaSite.filter(el,rec,add,target);
       }
       if(tag==='img') {
         if(el.closest('td,th'))add(rec,'warn','표 안의 이미지가 화면을 밀어낼 수 있어요. 표 밖에 배치하세요.');
-        else if(tableLayout(el.parentElement))add(rec,'warn','display:table 안의 이미지가 모바일 화면 밖으로 나갈 수 있어요. 일반 div로 감싸세요.');
+        else if(shared&&tableLayout(el.parentElement))add(rec,'warn','display:table 안의 이미지가 모바일 화면 밖으로 나갈 수 있어요. 일반 div로 감싸세요.');
         const imageBox=el.style;
         const hiddenSrc=isStoredPhoto(el)&&arcaPhoto(el.getAttribute('src'));
         if(hiddenSrc)el.removeAttribute('data-arca-image-frame');
@@ -615,6 +783,8 @@
           hiddenPhotos.get(hiddenSrc).push(rec);
         }
         if(!hiddenSrc){
+          if(imageBox.width!=='0px'&&imageBox.height!=='0px'&&el.getAttribute('width')!=='0'&&el.getAttribute('height')!=='0')
+            checkPhotoEffects(el,rec,el.getAttribute('src'),compat,shared);
           const frame=el.getAttribute('data-arca-image-frame');
           for(const axis of ['width','height']){
             const raw=el.getAttribute(axis);
@@ -623,7 +793,7 @@
             if(imageBox[axis]&&imageBox[axis]!==raw+'px')add(rec,'warn',axis+' 속성과 CSS 크기가 충돌해요. 같은 방향의 크기는 한 곳에만 지정하세요.');
           }
           if(!frame&&!imageBox.maxWidth)add(rec,'warn','사진에 max-width:100%를 권장해요. 일반 모드 붙여넣기에서는 크기와 모양이 달라질 수 있어요.');
-          if(imageBox.minWidth&&parseFloat(imageBox.minWidth)>0)add(rec,'warn','사진의 최소 너비가 모바일 안쪽 폭을 넘지 않는지 확인하세요.');
+          if(shared&&imageBox.minWidth&&parseFloat(imageBox.minWidth)>0)add(rec,'warn','사진의 최소 너비가 모바일 안쪽 폭을 넘지 않는지 확인하세요.');
           if(imageBox.aspectRatio&&imageBox.aspectRatio!=='auto'||imageBox.objectFit&&imageBox.objectFit!=='fill'||(imageBox.height&&imageBox.height!=='auto')||el.hasAttribute('height'))
             add(rec,'warn','사진 비율과 고정 높이를 확인하세요. object-fit은 사라질 수 있어요. 정사각형은 바깥 액자에 적용하고 사진은 원본 비율로 두세요.');
           if(el.hasAttribute('usemap')||el.hasAttribute('loading'))add(rec,'warn','사진의 usemap·loading은 저장 후 유지되지 않을 수 있어요.');
@@ -655,7 +825,7 @@
           const cells=[...row.cells],columns=cells.reduce((sum,cell)=>sum+cell.colSpan,0);
           return columns>4||(columns>2&&cells.some(cell=>cell.textContent.trim().length>40));
         });
-        if(crowded)add(rec,'warn','모바일에서 표가 좁을 수 있어요. 긴 본문은 1열, 텍스트 카드는 1~2열을 권장해요.');
+        if(shared&&crowded)add(rec,'warn','모바일에서 표가 좁을 수 있어요. 긴 본문은 1열, 텍스트 카드는 1~2열을 권장해요.');
         if(el.style.borderSpacing&&el.style.borderCollapse!=='separate')add(rec,'warn','칸 간격을 쓰는 표에는 border-collapse:separate를 지정하세요.');
       }
       if(tag==='a'&&el.target==='_blank')el.setAttribute('rel','noopener noreferrer');
@@ -666,7 +836,13 @@
           const src=backgroundPhoto(el);
           if(src)photos.push({el,rec,src});
           else{
-            add(rec,'error','배경 사진을 제외했어요. div, span, summary에 같은 글의 ac.arca.live 주소를 expires와 key까지 넣어주세요. 배경에는 url() 하나만 사용하세요.');
+            const cover=frontCover(value);
+            if(cover){
+              add(rec,'error','R-C 배경 사진을 제외했어요. 그라데이션이 앞에 있으면 PC 강력 새로고침(Shift+F5) 후 사진이 사라진 사례가 있어요. 사진은 바깥에, 색은 안쪽에 두세요.','cover');
+              covers.push({rec,cover,issue:issues[issues.length-1]});
+            }
+            else
+              add(rec,'error','배경 사진을 제외했어요. div, span, summary에 같은 글의 ac.arca.live 주소를 expires와 key까지 넣어주세요. 배경에는 url() 하나만 사용하세요. 세로 문은 첫 summary의 사진 뒤에만 동일한 불투명 RGB 두 색의 선형 그라데이션을 둘 수 있어요.');
             style.removeProperty(prop);
           }
           continue;
@@ -681,11 +857,11 @@
           add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;
         }
         if(/(?:^|[^\w-])repeating-conic-gradient\s*\(/i.test(value))add(rec,'warn','반복 원뿔 그라데이션은 시계 눈금 예제에서 확인했어요. 다른 모양은 게시 후 확인하세요.');
-        if(prop==='display'&&value==='grid'&&(!style.gridTemplateColumns||el.localName==='span'))add(rec,'warn','격자 열 너비와 간격을 지정하고 모바일에서 가로 넘침을 확인하세요.');
+        if(prop==='display'&&value==='grid'&&(!style.gridTemplateColumns||el.localName==='span'))add(rec,'warn',shared?'격자 열 너비와 간격을 지정하고 모바일에서 가로 넘침을 확인하세요.':'격자 열 너비와 간격, 가로 넘침을 확인하세요.');
         if(tag==='a'&&!/^text-decoration(?:-(?:line|style|color|thickness))?$/.test(prop)){add(rec,'warn',`링크의 ${prop} 스타일을 제외해요. 모양은 링크 안쪽 span에 넣으세요.`);style.removeProperty(prop);continue;}
         if(/var\s*\(/i.test(value))add(rec,'warn',`${prop}의 var()는 변수 선언이 사라지면 대체값을 쓰거나 무효가 돼요.`);
         else if(/calc\s*\(|clamp\s*\(/i.test(value))add(rec,'warn',`${prop}의 함수 값은 실제 게시 환경에서 확인이 필요해요.`);
-        if(prop==='float')checkFloat(el,rec,add);
+        if(prop==='float')checkFloat(el,rec,add,shared);
         if(prop==='margin-top'&&value.startsWith('-'))checkSummaryOverlap(el,rec,add);
         if(tag==='td'&&prop==='min-height')add(rec,'warn','빈 이미지 셀은 min-height보다 height를 사용하세요.');
       }
@@ -693,7 +869,7 @@
       if(style.borderImageSource&&!/^(none|initial|inherit|unset)$/i.test(style.borderImageSource)&&style.borderRadius)add(rec,'warn','border-image와 border-radius의 조합을 확인하세요.');
       if(['table','tr','td','th'].includes(tag)&&!style.border)add(rec,'warn','표·셀의 기본 테두리가 나타날 수 있어요. border를 직접 지정하세요.');
       if(['span','div'].includes(tag)&&!el.children.length&&el.textContent==='')add(rec,'warn',el.closest('span.user-select-all')?'복사 영역의 빈 장식은 배경으로 넣어주세요. 장식 공백도 복사될 수 있어요.':'빈 장식 요소는 지워질 수 있어요. 공백(&nbsp;)을 넣어주세요.');
-      if(el.style.display==='inline-block'&&el.style.width.endsWith('%')){
+      if(shared&&el.style.display==='inline-block'&&el.style.width.endsWith('%')){
         const prev=el.previousElementSibling;
         if(prev?.style.display==='inline-block'&&prev.style.width.endsWith('%')&&parseFloat(prev.style.width)+parseFloat(el.style.width)>=99&&el.parentElement.style.fontSize!=='0px')
           add(rec,'warn','두 칸 사이의 공백으로 앱에서 줄이 바뀔 수 있어요. inline-flex와 자식 min-width:0을 권장해요.');
@@ -703,6 +879,14 @@
       if(!el.getAttribute('style'))el.removeAttribute('style');
     }
     // Match after cleanup: a removed subtree or an unpublished local asset cannot supply the image.
+    for(const {rec,cover,issue} of covers){
+      const plan=planCoverSplit(model,rec,cover,hiddenPhotos);
+      if(plan.reason)issue.message+=' '+plan.reason;
+      else{
+        issue.cover=plan;
+        if(plan.updated)issue.message+=' 분리할 때 같은 파일의 0×0 보관용 src로 주소도 맞춰요.';
+      }
+    }
     for(const {el,rec,src} of photos){
       const matches=hiddenPhotos.get(src);
       if(!matches){
@@ -711,7 +895,8 @@
         continue;
       }
       for(const match of matches)photoIds.add(match.id);
-      checkPhotoLayout(el,rec,add);
+      checkPhotoLayout(el,rec,add,shared);
+      checkPhotoEffects(el,rec,src,compat,shared);
     }
     for(const records of hiddenPhotos.values())for(const rec of records){
       if(!photoIds.has(rec.id))add(rec,'warn','배경과 연결되지 않은 숨김 이미지예요. 주소와 크기를 확인하세요.');
@@ -771,7 +956,7 @@
         el.removeAttribute('data-arca-local-video');
       }
       const photo=backgroundPhoto(el);
-      if(photo)el.style.setProperty('background-image','url("'+photo+'")',el.style.getPropertyPriority('background-image'));
+      if(photo)el.style.setProperty('background-image',el.style.backgroundImage.replace(/^url\((["'])[^"']+\1\)/i,()=>'url("'+photo+'")'),el.style.getPropertyPriority('background-image'));
       if(el.localName==='img'){const rec=model.byId.get(el.getAttribute(model.attr));const data=localImage(rec?.el?.getAttribute('src')||'');if(typeof data==='string'&&/^data:image\/(png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/.test(data))el.setAttribute('src',data);}
       el.removeAttribute('data-arca-publish');
       el.removeAttribute('autofocus');el.removeAttribute('contenteditable');el.removeAttribute('draggable');
@@ -790,5 +975,5 @@
     const bodyAttrs=[...doc.body.attributes].map(a=>' '+a.name+'="'+escape(a.value)+'"').join('');
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:min(80px,100%);min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
   }
-  window.ArcaCore={VOID,restoreLayoutSpelling,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPath,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
+  window.ArcaCore={VOID,restoreLayoutSpelling,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPath,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,splitCover,switchMark,captureDetails,restoreDetails,previewHtml};
 })();

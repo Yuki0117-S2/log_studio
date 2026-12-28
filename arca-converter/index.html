@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f2efe8">
-<title>아카라이브 변환기 · Log Studio</title>
+<title>아카라이브 변환기 · 가이드 v8.2 · Log Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%238888CC'/%3E%3Cpath d='M11 11h8v8h-8zm10 0h8v8h-8zM11 22h18v7H11z' fill='white'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -72,6 +72,10 @@ a{color:inherit;text-decoration:none}
 /* 본문 */
 .wrap{max-width:1180px;margin:0 auto;padding:26px 36px 48px}
 .lead{color:var(--muted);font-size:13px;margin:0 0 6px}
+.target-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:12px 0 16px;font-size:13px}
+.target-row label{font-weight:700}
+.target-row select{width:auto;max-width:100%;padding:7px 9px}
+.target-row small{color:var(--muted);font:inherit;flex:1 1 300px;word-break:keep-all}
 .card{border-top:1px solid var(--line);padding:20px 0 18px}
 .card:first-child{border-top:0}
 label.t,.t{display:block;font:600 16px var(--serif);margin:0 0 10px;color:var(--ink)}
@@ -108,6 +112,9 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 .msg.warn{color:var(--warn);font-weight:600}
 /* 추가 기능 */
 .hint{font-size:12px;color:var(--muted);margin:6px 0 0}
+#builderHint{word-break:keep-all;overflow-wrap:anywhere}
+#builderLink{display:inline-block;color:var(--accent-ink);font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:4px 0}
+#builderLink:hover{color:var(--accent)}
 .opt{display:block;font-size:14px;margin-top:10px}
 .lint{font-size:12.5px;line-height:1.75;color:var(--muted);border-left:2px solid var(--line);padding:4px 0 4px 12px;margin-top:4px}
 .lint:empty{display:none}
@@ -286,7 +293,12 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 </header>
 
 <div class="wrap">
-<p class="lead">아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
+<p class="lead">가이드 v8.2 · 아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
+<div class="target-row">
+<label for="productionTarget">제작 대상</label>
+<select id="productionTarget" aria-describedby="targetHint"><option value="shared" selected>PC 웹 + 공식 앱 공용</option><option value="pc">PC 웹 전용</option></select>
+<small id="targetHint">이미지와 표의 점검 안내에 함께 적용돼요. 미리보기 폭과 색상은 별도로 선택하세요.</small>
+</div>
 
 <div id="pgImg" class="cols">
 <div class="main">
@@ -303,6 +315,8 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <button type="button" class="ghost" id="btnClear">전체 비우기</button>
 </div>
 <div class="msg" id="count"></div>
+<p class="hint" id="builderHint" hidden>배경 이미지를 유지하려면 빌더의 「HTML 불러오기」에 원본 HTML을 직접 붙여넣으세요. 원문은 자동으로 전송되지 않아요.
+<a id="builderLink" href="../arca-builder/index.html" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">빌더 열기 (새 탭) ↗</a></p>
 </div>
 
 <div class="card">
@@ -435,6 +449,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 </div></div>
 <div class="stage" id="stage"><div class="canvas" id="canvas"></div></div>
 <p class="hint" id="gridReadout" hidden></p>
+<p class="hint">미리보기는 화면 폭과 배색을 비교하는 예시예요. 저장 후 실제 게시 화면에서 확인하세요.</p>
 <p class="hint" id="pvDragHint" data-for="single multi grid flex">사진이나 설명을 다른 칸에 놓으면 두 장만 자리를 바꿔요. 휴대폰에서는 꾹 누른 뒤 끌어요. 번호는 미리보기에만 표시돼요.</p>
 <p class="hint" id="pvNote" data-for="single multi grid flex">아카라이브 그림은 이 페이지에서 불러오지 못할 수 있어요. 그때는 같은 자리에 빗금 칸으로 보여줘요. 배치와 글자는 그대로 확인할 수 있어요.</p>
 </div>
@@ -517,6 +532,7 @@ function inkContrast(ink,bg){
   return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
 }
 function num(id,def,min,max){var v=parseInt($(id).value,10);if(isNaN(v))v=def;if(min!==undefined)v=Math.max(min,v);if(max!==undefined)v=Math.min(max,v);return v;}
+function pcOnly(){return $('productionTarget').value==='pc';}
 function mode(){return document.querySelector('input[name=mode]:checked').value;}
 
 /* ───────── 화면 테마 (자동/라이트/다크) ───────── */
@@ -580,7 +596,8 @@ function cleanText(el){
   var lines=[''];
   function visit(node){
     if(node.nodeType===3){lines[lines.length-1]+=node.nodeValue;return;}
-    if(node.nodeType!==1||node.matches('img,video,script,style'))return;
+    /* 별도 접기의 제목과 접힌 본문은 사진 설명으로 옮기지 않는다. */
+    if(node.nodeType!==1||node.matches('img,video,script,style,details,summary'))return;
     if(node.tagName==='A'&&videoLink(node.previousElementSibling)===node)return;
     if(node.tagName==='BR'){lines.push('');return;}
     node.childNodes.forEach(visit);
@@ -592,17 +609,31 @@ function cleanText(el){
 
 function extractCaption(node){
   /* §6-5F. 사진이 한 장일 때만 명시적인 설명을 연결한다. */
+  var fold=node.closest('details');
+  if(node.closest('summary'))return '';
+  function sameFold(el){return el&&el.closest('details')===fold&&!el.closest('summary');}
+  /* 추론용 상자에서는 별도 접기를 제외하고 나머지를 한 쌍으로 보지 않는다.
+     안쪽 사진을 먼저 거르면 상자의 도입문과 단계 안내까지 캡션이 될 수 있다. */
+  function onlyMedia(el){
+    var media=el.querySelectorAll('img,video');
+    return media.length===1&&media[0]===node&&!el.querySelector('details');
+  }
+  /* 명시된 설명은 현재 접기에 속한 사진에만 연결한다. */
+  function onePhotoHere(el){
+    var media=Array.from(el.querySelectorAll('img,video')).filter(sameFold);
+    return media.length===1&&media[0]===node;
+  }
   var figure=node.closest('figure');
-  if(figure&&figure.querySelectorAll('img,video').length===1){
+  if(sameFold(figure)&&onePhotoHere(figure)){
     var caption=figure.querySelector(':scope > figcaption');
     if(caption)return cleanText(caption);
   }
   /* 1) 우리 도구가 만든 창 프레임(window) / 매트 액자(mat) 구조 식별 */
   var mediaWrap=mediaRoot(node).parentElement;
   if(mediaWrap&&mediaWrap.tagName.toLowerCase()==='a')mediaWrap=mediaWrap.parentElement;
-  if(mediaWrap&&mediaWrap.parentElement){
+  if(mediaWrap&&sameFold(mediaWrap.parentElement)){
     var frameBox=mediaWrap.parentElement, prev=mediaWrap.previousElementSibling;
-    if(prev&&frameBox.querySelectorAll('img,video').length===1){
+    if(sameFold(prev)&&onlyMedia(frameBox)){
       /* 시작선 맞춤에서 제목을 감싼 기준선 상자만 벗긴다. */
       if(prev.style.display==='inline-block'&&prev.style.verticalAlign==='baseline'&&
          prev.childElementCount===1&&prev.firstElementChild.tagName==='DIV')prev=prev.firstElementChild;
@@ -627,21 +658,23 @@ function extractCaption(node){
   }
   /* 2) 표 칸(td, th) 내부 캡션 */
   var td=node.closest('td,th');
-  if(td&&td.querySelectorAll('img,video').length===1)return cleanText(td);
+  if(sameFold(td)&&onlyMedia(td))return cleanText(td);
   /* §6-6A. 사진을 감싼 좁은 상자에서 검색이 끝나기 전에 같은 링크의 글자를 찾는다. */
   var card=node.closest('a[href]');
-  if(card&&card.querySelectorAll('img,video').length===1){
+  if(sameFold(card)&&onlyMedia(card)){
     var label=cleanText(card);
     if(label)return label;
   }
   /* §6-5F. 접기 제목은 제외하고 사진 상자와 설명이 한 쌍일 때만 연결한다. */
-  var fold=node.closest('details');
-  if(fold&&!node.closest('summary')&&fold.querySelectorAll('img,video').length===1){
-    var parts=Array.from(fold.children).filter(function(part){return part.tagName!=='SUMMARY';});
+  if(fold&&onePhotoHere(fold)){
+    /* 현재 제목만 뺀다. 별도 접기가 세 번째 항목이면 사진+설명 한 쌍이 아니다. */
+    var parts=Array.from(fold.children).filter(function(el){return el.tagName!=='SUMMARY';});
     if(parts.length===1&&parts[0].tagName==='DIV')parts=Array.from(parts[0].children);
     if(parts.length===2){
       var photo=parts[0].contains(node)?parts[0]:parts[1],description=photo===parts[0]?parts[1]:parts[0];
-      if(photo.contains(node)&&!cleanText(photo)&&description.matches('div,p')&&!description.querySelector('a,details,table,ul,ol,div,p')){
+      /* 사진과 설명 어느 쪽에든 별도 접기가 있으면 한 쌍으로 추정하지 않는다. */
+      if(photo.contains(node)&&!photo.querySelector('details,summary')&&!cleanText(photo)&&
+         description.matches('div,p')&&!description.querySelector('details,summary,a,table,ul,ol,div,p')){
         var text=cleanText(description);
         if(text)return text;
       }
@@ -650,9 +683,10 @@ function extractCaption(node){
   /* 3) 한 장씩(single) / 여러 장씩(multi) div 컨테이너 내부 캡션 */
   var cur=mediaWrap;
   for(var depth=0;depth<3&&cur&&cur.parentElement;depth++){
+    if(cur===fold||!sameFold(cur))break;
     var st=cur.getAttribute('style')||'';
     if(/max-width\s*:/i.test(st)||/display\s*:\s*inline-block/i.test(st)){
-      if(cur.querySelectorAll('img,video').length===1)return cleanText(cur);
+      if(onlyMedia(cur))return cleanText(cur);
       break;
     }
     cur=cur.parentElement;
@@ -670,7 +704,8 @@ function readArt(doc){
   function owner(el){
     for(var p=el.parentElement;p&&p!==doc.body;p=p.parentElement){
       var m=p.querySelectorAll('img,video');
-      if(m.length)return m.length===1?m[0]:null;
+      if(p.matches('details,summary'))break;
+      if(m.length)return m.length===1&&m[0].closest('details,summary')===el.closest('details,summary')?m[0]:null;
     }
     return null;
   }
@@ -683,7 +718,9 @@ function readArt(doc){
     var middle=row.children[1],next=row.nextElementSibling;
     if(!rule(row.children[0])||!rule(row.children[2])||middle.tagName!=='SPAN'||middle.style.maxWidth!=='80%'||!next||row.querySelector('img,video'))return;
     var target=next.matches('img,video')?next:next.querySelector('img,video');
-    if(target){record(target).section=middle.textContent.trim();row.remove();}
+    if(target&&target.closest('details,summary')===row.closest('details,summary')){
+      record(target).section=cleanText(middle);row.remove();
+    }
   });
   doc.querySelectorAll('span[style]').forEach(function(s){
     var style=s.style;
@@ -716,6 +753,9 @@ function parse(raw){
   out.hasBackground=Array.prototype.some.call(doc.querySelectorAll('[style]'),function(el){
     return el.style&&/\burl\(\s*["']?[^"'\s)]/i.test(el.style.backgroundImage)&&
       !el.closest('head,script,style,noscript,textarea,pre,code');
+  });
+  out.hasFold=Array.prototype.some.call(doc.querySelectorAll('details,summary'),function(el){
+    return !el.closest('head,script,style,noscript,textarea,pre,code');
   });
   var gallery=readArt(doc);
   function addUrls(value,mixed){
@@ -792,18 +832,25 @@ function parse(raw){
 
 /* 이어 붙이기로 전환할 때 이미 처리한 원문은 새 입력과 분리한다. */
 var loadedText='', savedSource='';
+function omittedStructure(hasBackground,hasFold){
+  if(hasBackground)return hasFold?'배경 이미지와 접기 구조':'배경 이미지';
+  return hasFold?'접기 구조':'';
+}
 function load(){
   clearTimeout(srcT);
-  var raw=$('src').value, c=$('count');
+  var raw=$('src').value, c=$('count'), p=parse(raw);
+  $('builderHint').hidden=!p.hasBackground;
   if(!raw.trim()){
     c.textContent=state.items.length||state.removed.length?'입력칸이 비어 있어요. 기존 목록과 글자는 유지돼요.':'';
     c.className='msg';return;
   }
-  var p=parse(raw);
   var notices=[];
-  if(p.hasBackground){
+  var omitted=omittedStructure(p.hasBackground,p.hasFold);
+  if(omitted){
     notices.push(p.items.length?'일반 사진과 영상만 가져와요.':'배치할 일반 사진이나 영상이 없어요.');
-    notices.push('배경 이미지와 접기 구조는 유지되지 않으니 변환 결과로 원문 전체를 덮어쓰지 마세요.');
+    notices.push(omitted+'는 유지되지 않아요.');
+    if(p.hasFold&&p.items.length)notices.push('접힌 사진이 밖으로 나올 수 있어요.');
+    notices.push('변환 결과로 원문 전체를 덮어쓰지 마세요.');
   }
   if(p.blockedVideo)notices.push('차단 주소 /blocked.mp4 '+p.blockedVideo+'개를 건너뛰었어요. 정상 영상 주소가 있는지 확인하세요.');
   if(p.stored)notices.push('0×0 보관용 이미지 '+p.stored+'장은 제외했어요. 사진으로 배치하려면 주소만 넣어 주세요.');
@@ -824,14 +871,22 @@ function load(){
     raw.trim()===$('out').value.trim()||
     ((p.hasArt||editedGallery)&&p.items.every(function(it,i){return it.src===state.items[i].src&&it.type===state.items[i].type;}))
   );
-  var previous=ownOutput?state.items:state.items.concat(state.removed).sort(function(a,b){return a.id-b.id;});
+  var sameInput=!$('append').checked&&raw.trim()===loadedText.trim();
+  /* 동일 원문에서는 중복 주소의 순번도 원래 입력 순서로 복원한다. */
+  var previous=ownOutput&&!sameInput?state.items:state.items.concat(state.removed).sort(function(a,b){return a.id-b.id;});
   previous.forEach(function(it){
     var arr=prev.get(it.src);if(!arr){arr=[];prev.set(it.src,arr);}
     arr.push(it);
   });
   p.items.forEach(function(it){
+    it.hasFold=!!p.hasFold;
+    it.hasBackground=!!p.hasBackground;
+    it.hasStored=p.stored>0;
     var arr=prev.get(it.src), saved=arr&&arr.length?arr.shift():undefined;
     if(!saved)return;
+    /* 주소만 같아도 다른 접기나 배경에서 읽은 설명이 섞일 수 있다.
+       같은 입력을 다시 읽을 때만 해당 문맥의 수동 편집을 복원한다. */
+    if(!sameInput&&(it.hasFold||it.hasBackground||it.hasStored||saved.hasFold||saved.hasBackground||saved.hasStored))return;
     if(!it.caption)it.caption=saved.caption||'';
     if(!$('append').checked){
       if(!it.section)it.section=saved.section||'';
@@ -1588,7 +1643,11 @@ seg('pvView',function(v){$('canvas').classList.toggle('mobile',v==='mobile');});
 seg('pvTheme',function(v){$('stage').classList.toggle('dark',v==='dark');});
 
 /* ───────── 점검 메시지 ───────── */
+function targetCheck(){
+  return pcOnly()?'저장 후 PC 웹 라이트·다크에서 확인하세요.':'저장 후 PC 웹과 공식 앱의 라이트·다크에서 확인하세요.';
+}
 function lint(m,n,grid,cellPct,surfaces,captionInk){
+  var shared=!pcOnly();
   /* 360px 본문에서 전시 배경의 좌우 padding:min(20px,4%)을 먼저 제외한다. */
   var bodyWidth=360,backdrop=$('showBackdrop').checked;
   if(backdrop)bodyWidth-=2*Math.min(20,bodyWidth*0.04);
@@ -1612,9 +1671,17 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
   }else if(imgs.length){
     var vids=imgs.filter(function(x){return x.type==='video';}).length;
     lines.push('그림 '+imgs.length+'장'+(vids?' (영상 '+vids+'개 포함)':'')+(state.emoticons?' · 아카콘 '+state.emoticons+'개 제외':''));
+    var lostFold=imgs.some(function(it){return it.hasFold;});
+    var lostBackground=imgs.some(function(it){return it.hasBackground;});
+    var lost=omittedStructure(lostBackground,lostFold);
+    if(lost){
+      lines.push('<span class="warn">⚠ 원문의 '+lost+'는 보존되지 않아요. 원문 전체를 덮어쓰지 말고 사진 목록과 캡션을 확인하세요.</span>');
+    }
+    if(imgs.some(function(it){return it.hasStored;}))
+      lines.push('0×0 보관용 이미지는 결과에서 제외했어요. 원래 글에서 해당 태그를 유지하세요.');
     if(vids){
       lines.push('같은 글에 올린 영상을 사용하세요. 외부 영상은 차단될 수 있어요. 재생 버튼을 누르고 소리가 필요하면 음소거를 해제하세요.');
-      lines.push('저장 후 자동 재생이 풀리거나 반복·음소거가 다시 켜질 수 있어요. 앱에서는 전체 화면 전환이 안 될 수 있으니 본문 크기로도 확인하세요.');
+      lines.push('저장 후 자동 재생이 풀리거나 반복·음소거가 다시 켜질 수 있어요.'+(shared?' 앱에서는 전체 화면 전환이 안 될 수 있으니 본문 크기로도 확인하세요.':''));
       if(imgs.some(function(it){return it.type==='video'&&it.node.getAttribute('poster');}))
         lines.push('포스터 대신 첫 프레임이 보일 수 있어요. 꼭 보여야 하는 그림은 영상 밖에도 넣으세요.');
     }
@@ -1638,19 +1705,19 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
   var inCell=m==='slot'?0:imgs.filter(function(x){return x.inCell;}).length;
   if(inCell)lines.push('원본에서 표 칸 안에 있던 그림 '+inCell+'장은 표 밖으로 꺼내 다시 배치돼요.');
   if(m==='flex'&&imgs.length){
-    lines.push('반응형 격자는 본문 폭에 따라 열 수가 달라져요. 저장 후 PC와 모바일에서 배치를 확인해 주세요. 넓은 화면에서도 한 줄에 한 장씩 나오면 ‘여러 장씩’을 사용해 주세요.');
+    lines.push('반응형 격자는 본문 폭에 따라 열 수가 달라져요. 넓은 화면에서도 한 줄에 한 장씩 나오면 ‘여러 장씩’을 사용해 주세요.');
   }
   if(grid&&imgs.length){
     var mobile=grid.estimate(bodyWidth),gapPx=Number(mobile.space.toFixed(1));
     /* 배경 여백으로 생긴 미세한 차이가 표시 단위에서 같아지면 축소 안내를 생략한다. */
-    if((backdrop?gapPx:mobile.space)<grid.gap)lines.push('본문 폭 360px 기준으로 사진 사이 간격을 '+grid.gap+'px에서 약 '+gapPx+'px로 줄여요.');
-    if(grid.cols>=4||mobile.inner<64)lines.push('<span class="warn">⚠ 본문 폭 360px에서 액자를 포함한 한 칸의 안쪽 폭은 약 '+widthPx(mobile.inner)+'px예요. 사진이나 글자가 작으면 열 수를 줄이거나 반응형 격자를 사용하세요.</span>');
-    else lines.push('고정 격자는 열 수를 유지해요. 저장 후 PC와 모바일에서 배치를 확인하세요.');
+    if(shared&&(backdrop?gapPx:mobile.space)<grid.gap)lines.push('본문 폭 360px 기준으로 사진 사이 간격을 '+grid.gap+'px에서 약 '+gapPx+'px로 줄여요.');
+    if(shared&&(grid.cols>=4||mobile.inner<64))lines.push('<span class="warn">⚠ 본문 폭 360px에서 액자를 포함한 한 칸의 안쪽 폭은 약 '+widthPx(mobile.inner)+'px예요. 사진이나 글자가 작으면 열 수를 줄이거나 반응형 격자를 사용하세요.</span>');
+    else lines.push('고정 격자는 열 수를 유지해요.');
     if(grid.compact&&$('frame').value==='window')lines.push('좁은 칸에서도 제목을 읽을 수 있도록 창 프레임의 상단 점 장식을 생략했어요.');
   }
-  if(m==='multi'&&n>=4&&imgs.length)lines.push('<span class="warn">⚠ 한 줄 '+n+'장이면 휴대폰(360px)에서 장당 약 '+widthPx(bodyWidth*cellPct/100)+'px로 작아져요.</span>');
+  if(shared&&m==='multi'&&n>=4&&imgs.length)lines.push('<span class="warn">⚠ 한 줄 '+n+'장이면 휴대폰(360px)에서 장당 약 '+widthPx(bodyWidth*cellPct/100)+'px로 작아져요.</span>');
   if((m==='flex'&&num('cols',3,1,6)>=4||m==='multi'&&n>=4)&&imgs.length&&$('frame').value==='window'){
-    lines.push('4열 이상 창 프레임은 모바일 좁은 폭을 고려해 상단 점 장식을 생략했어요.');
+    lines.push('4열 이상 창 프레임은 제목 공간을 확보하기 위해 상단 점 장식을 생략했어요.');
   }
   // 고정된 면은 실제 캡션 바탕과 비교하고, 그라데이션은 양 끝을 확인한다.
   if(m!=='slot'&&imgs.length){
@@ -1673,13 +1740,14 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
     if(!sv||sv==='여기에 제목')lines.push('<span class="warn">⚠ 접기 제목을 원하는 문구로 바꿔 주세요.</span>');
   }
   if(lines.length&&m!=='slot')lines.push('그림 파일 폭은 860px 이하를 권장해요.');
+  if($('out').value)lines.push(targetCheck());
   $('lint').innerHTML=lines.join('<br>');
 }
 
 /* ───────── 설정 저장·복원 ───────── */
 var OPT_KEY='arca_conv_opts_v3', OLD_OPT_KEY='arca_conv_opts_v2';
 var ART_OPTIONS=['Numbers','Sections','Backdrop','Tags'];
-var OPT_IDS=['perrow','cols','widthPct','maxPx','cellGap','lastRow','gridFit','slots','sloth','radius','maxw','gap','capPos','capSize','capAlign','capColor','capCustom','capBold','capFont','frame','frameFont','tone','useAlt','zwjFix','pad','useDetails','sum','append'];
+var OPT_IDS=['productionTarget','perrow','cols','widthPct','maxPx','cellGap','lastRow','gridFit','slots','sloth','radius','maxw','gap','capPos','capSize','capAlign','capColor','capCustom','capBold','capFont','frame','frameFont','tone','useAlt','zwjFix','pad','useDetails','sum','append'];
 ART_OPTIONS.forEach(function(k){OPT_IDS.push('show'+k,k.toLowerCase()+'Color');});
 var DEFAULTS={};
 OPT_IDS.forEach(function(id){var e=$(id);DEFAULTS[id]=e.type==='checkbox'?e.checked:e.value;});
@@ -1850,7 +1918,7 @@ $('btnReset').addEventListener('click',function(){
   var keep={};
   Object.keys(DEFAULTS).forEach(function(k){keep[k]=DEFAULTS[k];});
   keep.mode=mode();keep.append=$('append').checked;
-  setOpts(keep);build();toast('설정을 기본값으로 되돌렸어요.');
+  setOpts(keep);build();buildTbl();toast('설정을 기본값으로 되돌렸어요.');
 });
 
 /* ───────── 이벤트 ───────── */
@@ -1865,6 +1933,7 @@ $('src').addEventListener('paste',function(e){
 });
 $('src').addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();load();}});
 $('src').addEventListener('input',function(e){
+  $('builderHint').hidden=true;
   if(e.inputType==='insertFromPaste')return;
   if($('append').checked)return;
   clearTimeout(srcT);
@@ -1877,7 +1946,7 @@ $('src').addEventListener('input',function(e){
   srcT=setTimeout(function(){load();},350);
 });
 $('btnParse').addEventListener('click',function(){load();});
-$('btnClear').addEventListener('click',function(){clearTimeout(srcT);loadedText=savedSource='';$('src').value='';state.items=[];state.removed=[];state.emoticons=0;$('count').textContent='';$('count').className='msg';renderAll();});
+$('btnClear').addEventListener('click',function(){clearTimeout(srcT);loadedText=savedSource='';$('src').value='';state.items=[];state.removed=[];state.emoticons=0;$('count').textContent='';$('count').className='msg';$('builderHint').hidden=true;renderAll();});
 $('btnClearCaps').addEventListener('click',function(){state.items.forEach(function(it){it.caption='';});renderAll();toast('사진 글자를 모두 비웠어요.');});
 $('btnRestore').addEventListener('click',function(){
   /* 지운 순서의 역순으로 삽입해야 연속 삭제해도 원래 위치가 복원된다. */
@@ -1985,9 +2054,11 @@ function buildTbl(){
   else if(zc&&!fixZw)tl.push('<span class="warn">⚠ 입력에 결합 이모지(ZWJ) 표기 '+zc+'곳이 있어요. \'결합 이모지 자동 제거\'를 켜 주세요.</span>');
   else if(zc)tl.push('결합 이모지(ZWJ) '+zc+'곳 제거함');
   if(useDet){var tsv=stripZwj($('tsum').value,fixZw).trim();if(!tsv||tsv==='여기에 제목')tl.push('<span class="warn">⚠ 접기 제목을 원하는 문구로 바꿔 주세요.</span>');}
-  if(C>=3)tl.push('<span class="warn">⚠ '+C+'열 표는 휴대폰(360px)에서 칸이 좁아질 수 있어요.</span>');
+  if(!pcOnly()&&C>=3)tl.push('<span class="warn">⚠ '+C+'열 표는 휴대폰(360px)에서 칸이 좁아질 수 있어요.</span>');
+  tl.push(targetCheck());
   $('tlint').innerHTML=tl.join('<br>');
 }
+$('productionTarget').addEventListener('change',buildTbl);
 ['tradius','tpad','tsum'].forEach(function(id){$(id).addEventListener('input',buildTbl);});
 ['tuseDetails','trounded','tzwjFix'].forEach(function(id){$(id).addEventListener('change',buildTbl);});
 ['trows','tcols'].forEach(function(id){$(id).addEventListener('input',function(){renderGrid();buildTbl();});});

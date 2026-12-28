@@ -155,6 +155,15 @@
       if(el.localName==='summary'&&ink[3]===0)warn('접기 제목이나 상위 요소의 투명 글자색이 기본 삼각형을 숨길 수 있어요. 제목은 테마색을 유지하세요.');
       if(ink[3]===0){
         if(text.length||el.style.color&&el.textContent.trim()){
+          // A switch projects a check upwards. Keep the normal A4 checks for all other text.
+          if(window.ArcaCore?.switchMark?.(el)){
+            const mark=color(shadow.match(/rgba?\([^)]*\)/i)?.[0]);
+            const disk=color(doc.defaultView.getComputedStyle(el).boxShadow.match(/rgba?\([^)]*\)/i)?.[0]);
+            if(mark?.[3]===1&&disk?.[3]===1){
+              if(contrast(mark,disk)<3)warn('스위치 체크와 손잡이의 대비가 낮아요. 체크 그림자색을 조정하세요.');
+              continue;
+            }
+          }
           const visible=shadowInk(shadow);
           if(!visible)warn('투명 글자의 그림자가 없거나 위치·흐림이 달라졌어요. 글자색을 복원하거나 같은 자리에 선명한 그림자를 지정하세요.');
           else if(control)warn('링크와 접기 제목은 그림자가 없어도 읽히는 글자색을 사용하세요.');

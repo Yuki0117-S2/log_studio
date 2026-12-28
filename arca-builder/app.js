@@ -7,6 +7,10 @@
   try{if(localStorage.getItem(THEME_KEY)==='light')editorTheme='light';}catch(_){}
   let source=B.starter(),model,analysis,selected=null,mode='edit',width=900,dark=false,scale=1;
   let protectColors=false;
+  // Store only a known preset. Older projects and missing values default to shared.
+  const targetOf=value=>value==='pc'?'pc':'shared';
+  const targetLabel=()=>productionTarget==='pc'?'PC 전용':'PC + 공식 앱';
+  let productionTarget='shared';
   let selectedIds=new Set();
   let undo=[],redo=[],historyTime=0,lastEditKind='',collapsed=new Set(),allCollapsed=false,dragged=null;
   let syncTimer=null,saveTimer=null,toastTimer=null,frameObserver=null,frameHeight=500,frameVersion=0;
@@ -25,16 +29,16 @@
   let assets=new Map(),assetStorageOk=true,uploadBatch=null;
   try{assets=await A.load();}catch(_){assetStorageOk=false;$('saveStatus').textContent='원본 이미지 저장소를 열지 못했어요 · 프로젝트 파일로 저장하세요';}
   const localData=src=>assets.get(A.idOf(src))?.data||null;
-  const project=()=>({...A.pack(source,assets,filename),uploadBatch});
-  try {const data=JSON.parse(localStorage.getItem(KEY)||'null');if(data&&typeof data.html==='string'){source=data.html;filename=data.name||filename;uploadBatch=U.readBatch(data.uploadBatch);saved=true;}}catch(_){/* A fresh document remains available when storage is unavailable. */}
+  const project=()=>({...A.pack(source,assets,filename),uploadBatch,productionTarget});
+  try {const data=JSON.parse(localStorage.getItem(KEY)||'null');if(data&&typeof data.html==='string'){source=data.html;filename=data.name||filename;uploadBatch=U.readBatch(data.uploadBatch);productionTarget=targetOf(data.productionTarget);saved=true;}}catch(_){/* A fresh document remains available when storage is unavailable. */}
   function toast(message){$('toast').textContent=message;$('toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('visible'),3500);}
   function showModal(title,html){$('modalTitle').textContent=title;$('modalBody').innerHTML=html;if(!$('modal').open)$('modal').showModal();}
   function closeModal(){$('modal').close();}
   function backup(reason){
-    try {const items=JSON.parse(localStorage.getItem(BACKUPS)||'[]');if(items[0]?.html!==source){items.unshift({html:source,name:filename,uploadBatch,at:new Date().toISOString(),reason});while(items.length>8||JSON.stringify(items).length>1800000&&items.length>1)items.pop();localStorage.setItem(BACKUPS,JSON.stringify(items));}return true;}
+    try {const items=JSON.parse(localStorage.getItem(BACKUPS)||'[]');if(items[0]?.html!==source||targetOf(items[0]?.productionTarget)!==productionTarget){items.unshift({html:source,name:filename,uploadBatch,productionTarget,at:new Date().toISOString(),reason});while(items.length>8||JSON.stringify(items).length>1800000&&items.length>1)items.pop();localStorage.setItem(BACKUPS,JSON.stringify(items));}return true;}
     catch(_){toast('브라우저 백업 공간이 부족해 현재 원본을 파일로 백업했어요.');download(JSON.stringify(project()),'application/json',filename+'-자동백업.arca.json');return false;}
   }
-  function scheduleSave(){clearTimeout(saveTimer);$('saveStatus').textContent='저장 중…';saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({version:1,html:source,name:filename,uploadBatch,updatedAt:new Date().toISOString()}));$('saveStatus').innerHTML=assetStorageOk?'<span class="dot"></span>이 브라우저에 자동 저장됨':'HTML 저장됨 · 원본 이미지 보존은 프로젝트로 저장하세요';}catch(_){$('saveStatus').textContent='자동 저장 공간 부족 · 프로젝트를 파일로 저장하세요';}},650);}
+  function scheduleSave(){clearTimeout(saveTimer);$('saveStatus').textContent='저장 중…';saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({version:1,html:source,name:filename,uploadBatch,productionTarget,updatedAt:new Date().toISOString()}));$('saveStatus').innerHTML=assetStorageOk?'<span class="dot"></span>이 브라우저에 자동 저장됨':'HTML 저장됨 · 원본 이미지 보존은 프로젝트로 저장하세요';}catch(_){$('saveStatus').textContent='자동 저장 공간 부족 · 프로젝트를 파일로 저장하세요';}},650);}
   const selectionState=()=>({ids:[...selectedIds],primary:selected?.id||null});
   const selectedRecords=()=>[...selectedIds].map(id=>model.byId.get(id)).filter(r=>r?.el);
   function commit(next,message='수정 내용 반영',kind='command',offset=null,delay=0,selection=null){
@@ -49,7 +53,7 @@
   }
   function flush(){if(syncTimer){clearTimeout(syncTimer);syncTimer=null;sync(code===document.activeElement?code.selectionStart:selected?.start??0);}}
   function sync(anchor=null,selection=null,forceInspector=false){
-    const previous=selected;model=C.parse(source);analysis=C.analyze(model);
+    const previous=selected;model=C.parse(source);analysis=C.analyze(model,productionTarget);
     selected=anchor!==null?C.atOffset(model,Math.min(anchor,Math.max(source.length-1,0))):null;
     if(!previous&&anchor===null)selected=null;
     // IDs stay stable for opening-tag-only color edits, and history restores the exact source.
@@ -182,7 +186,7 @@
       requestAnimationFrame(()=>{
         pendingLayout=false;if(boundVersion!==frameVersion)return;
         measureFrame();
-        if(width===360)checkMobileOverflow(doc);
+        if(width===360&&productionTarget==='shared')checkMobileOverflow(doc);
       });
     };
     frameObserver?.disconnect();frameObserver=new doc.defaultView.ResizeObserver(checkLayout);frameObserver.observe(doc.body);
@@ -384,7 +388,7 @@
     if(tag==='a')html+=field('링크 주소','href',el.getAttribute('href'),'text')+`<label class="check-row"><input type="checkbox" data-check="target" ${el.target==='_blank'?'checked':''}>새 탭에서 열기</label>`;
     if((tag==='video'||tag==='iframe')&&!media.clipFor(el))html=field('미디어 주소','src',el.getAttribute('src'),'url')+html;
     if(tag==='video'&&!media.clipFor(el))html+=field('대표 이미지 주소','poster',el.getAttribute('poster'),'text')+
-      '<label class="check-row"><input type="checkbox" data-media-flag="controls" '+(el.hasAttribute('controls')?'checked':'')+'>재생 조작부 표시</label>'+`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">같은 글에 업로드한 영상의 전체 주소를 넣고 재생 조작부를 유지하세요. 직접 재생하고 소리가 필요하면 음소거를 해제하세요. 저장 후 반복 재생되거나 포스터 대신 첫 프레임이 보일 수 있어요. 앱에서는 본문 크기로도 확인하세요.</p>`;
+      '<label class="check-row"><input type="checkbox" data-media-flag="controls" '+(el.hasAttribute('controls')?'checked':'')+'>재생 조작부 표시</label>'+`<label class="check-row"><input type="checkbox" data-media-flag="loop" ${el.hasAttribute('loop')?'checked':''}>반복 재생</label><label class="check-row"><input type="checkbox" data-media-flag="muted" ${el.hasAttribute('muted')?'checked':''}>처음에는 음소거</label><p class="field-help">같은 글에 업로드한 영상의 전체 주소를 넣고 재생 조작부를 유지하세요. 직접 재생하고 소리가 필요하면 음소거를 해제하세요. 저장 후 반복 재생되거나 포스터 대신 첫 프레임이 보일 수 있어요. ${productionTarget==='shared'?'앱에서는 본문 크기로도 확인하세요.':'PC에서 조작부와 자막을 확인하세요.'}</p>`;
     if(tag==='details')html+=`<label class="check-row"><input type="checkbox" data-check="open" ${el.hasAttribute('open')?'checked':''}>원본에서 펼쳐 놓기</label><p class="field-help">게시 후에는 닫힌 상태로 시작할 수 있어요.</p>`;
     html+=`<details open class="inspector-section"><summary>글자 · 색상</summary><div class="field-row">${styleField('글자 크기','font-size',st.fontSize,'15px')}${styleField('줄 간격','line-height',st.lineHeight,'1.8')}</div><div class="field-row"><label class="field">정렬<select data-style="text-align"><option value="">상속</option>${['left','center','right','justify'].map((x,i)=>`<option value="${x}" ${st.textAlign===x?'selected':''}>${['왼쪽','가운데','오른쪽','양쪽'][i]}</option>`).join('')}</select></label>${styleField('글자 두께','font-weight',st.fontWeight,'400 / 700')}</div>${colorField('글자색','color',window.ArcaDark.inkColor(el)||st.color)}${colorField('배경색','background-color',st.backgroundColor)}${styleField('배경 · 그라데이션','background',st.background,'linear-gradient(…)')}<div class="swatches" aria-label="추천 배경색">${['#8888CC','#DDAACC','#CCAA88','#BB6688'].map(c=>`<button style="background:${c}" data-swatch="${c}" title="배경색 ${c}" aria-label="배경색 ${c}"></button>`).join('')}</div></details>`;
     html+=`<details open class="inspector-section"><summary>크기 · 여백</summary><div class="field-row">${styleField('너비','width',st.width,'100%')}${styleField('최대 너비','max-width',st.maxWidth,'900px')}${styleField('높이','height',st.height,'auto')}${styleField('둥근 모서리','border-radius',st.borderRadius,'8px')}</div>${styleField('안쪽 여백','padding',st.padding,'20px / 20px 24px')}${styleField('바깥 여백','margin',st.margin,'20px 24px')}${styleField('테두리','border',st.border,'1px solid #000000')}${styleField('그림자','box-shadow',st.boxShadow,'0 4px 16px rgba(0,0,0,0.1)')}</details>`;
@@ -679,8 +683,17 @@
   }
   function isImageFrameStyle(prop){return /^(?:text-align|display|box-shadow|width|max-width|height|aspect-ratio|object-fit|object-position|(?:border|margin|padding)(?:-.+)?)$/.test(prop);}
   function renderIssues(){
+    $('productionTarget').value=productionTarget;
+    $('targetNote').textContent=productionTarget==='pc'
+      ?'PC 전용 · 앱에서만 생기는 주의는 생략해요. PC 라이트·다크와 편집기 저장 조건은 계속 검사해요.'
+      :'공용 · PC 웹과 공식 앱의 라이트·다크에서 읽고 조작할 수 있는지 확인하세요.';
     $('issueCount').textContent=analysis.issues.length;
-    $('issues').innerHTML=analysis.issues.length?analysis.issues.map((x,i)=>`<button class="issue ${x.level}" data-issue="${i}"><span class="issue-badge">${x.level==='error'?'차단':'주의'}</span><span>${e(x.message)}<small>${x.line}줄 · 누르면 원본 위치로 이동</small></span></button>`).join(''):'<div class="success-message">✓ 차단 항목을 찾지 못했어요.<br><span class="muted">실제 게시 결과는 복사 후 확인하세요.</span></div>';
+    $('issues').innerHTML=analysis.issues.length?analysis.issues.map((x,i)=>{
+      const row=`<button class="issue ${x.level}" data-issue="${i}"><span class="issue-badge">${x.level==='error'?'차단':'주의'}</span><span>${e(x.message)}<small>${x.line}줄 · 누르면 원본 위치로 이동</small></span></button>`;
+      if(!x.cover)return row;
+      const label=x.cover.updated?'색 분리 + 보관 주소 적용':'그라데이션 분리';
+      return `<div class="cover-repair">${row}<button type="button" class="primary" data-fix-cover="${i}" aria-label="${x.line}줄 · R-B로 변환 · ${label}">R-B로 변환 · ${label}</button><small>이 배경만 변경 · 실행 취소 가능</small></div>`;
+    }).join(''):'<div class="success-message">✓ 차단 항목을 찾지 못했어요.<br><span class="muted">실제 게시 결과는 복사 후 확인하세요.</span></div>';
   }
   function setLeft(which){document.querySelectorAll('[data-left]').forEach(x=>{const on=x.dataset.left===which;x.classList.toggle('active',on);x.setAttribute('aria-selected',on);});$('treePanel').hidden=which!=='tree';$('libraryPanel').hidden=which!=='library';}
   function setRight(which){document.querySelectorAll('[data-right]').forEach(x=>{const on=x.dataset.right===which;x.classList.toggle('active',on);x.setAttribute('aria-selected',on);});$('propertiesPanel').hidden=which!=='properties';$('issuesPanel').hidden=which!=='issues';}
@@ -714,7 +727,7 @@
   function history(direction){flush();const from=direction==='undo'?undo:redo,to=direction==='undo'?redo:undo;if(!from.length)return;to.push({html:source,offset:selected?.start??0,selection:selectionState()});const entry=from.pop();source=entry.html;lastEditKind='';sync(entry.offset,entry.selection,true);scheduleSave();$('changeSummary').textContent=direction==='undo'?'이전 상태로 되돌렸어요':'다시 적용했어요';}
   function download(text,type,name){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name.replace(/[<>:"/\\|?*]/g,'_');a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
   async function copy(text){try{await navigator.clipboard.writeText(text);toast('복사했어요.');}catch(_){const t=document.createElement('textarea');t.value=text;t.style.cssText='position:fixed;left:-10000px';($('modal').open?$('modal'):document.body).append(t);t.select();const ok=document.execCommand('copy');t.remove();toast(ok?'복사했어요.':'복사가 차단됐어요. 코드 입력칸에서 직접 복사해 주세요.');}}
-  function replaceDocument(html,name,reason,batch=null){flush();backup(reason);uploadBatch=U.readBatch(batch);filename=name||filename;selected=null;selectedIds.clear();collapsed.clear();previewView=null;renderedModel=null;frameReady=false;pendingPreviewScroll=false;const unchanged=html===source;commit(html,reason,'command',null);if(unchanged)renderFrame();selected=null;selectedIds.clear();selectionUi(false);renderTree();closeModal();scheduleSave();}
+  function replaceDocument(html,name,reason,batch=null,target='shared'){flush();backup(reason);productionTarget=targetOf(target);uploadBatch=U.readBatch(batch);filename=name||filename;selected=null;selectedIds.clear();collapsed.clear();previewView=null;renderedModel=null;frameReady=false;pendingPreviewScroll=false;const unchanged=html===source;commit(html,reason,'command',null);if(unchanged)sync();selected=null;selectedIds.clear();selectionUi(false);renderTree();closeModal();scheduleSave();}
   function readFile(accept,callback,maxMB=8){const input=$('fileInput');input.accept=accept;input.value='';input.onchange=async()=>{const file=input.files[0];if(!file)return;if(file.size>maxMB*1024*1024){toast(maxMB+'MB 이하 파일을 열어주세요.');return;}try{await callback(await file.text(),file.name);}catch(err){toast('파일을 읽지 못했어요: '+err.message);}};input.click();}
   function addComponent(type){
     flush();if(type==='music'){musicDialog();return;}
@@ -799,7 +812,7 @@
     let importName=null;
     showModal('HTML 불러오기','<p>기존 HTML을 그대로 붙여넣으세요. 현재 문서는 교체 전에 백업돼요.</p><button id="chooseHtml" class="drop-file">＋ HTML 파일 선택</button><textarea id="importValue" class="modal-code" aria-label="불러올 HTML" spellcheck="false" placeholder="&lt;div style=…&gt;…&lt;/div&gt;"></textarea><div class="modal-actions"><button id="importAppend">선택 위치에 추가</button><button id="importReplace" class="primary">문서로 불러오기</button></div>');
     $('chooseHtml').onclick=()=>readFile('.html,.htm,.txt',(text,name)=>{$('importValue').value=text;importName=name.replace(/\.[^.]+$/,'');});
-    $('importReplace').onclick=()=>{const val=$('importValue').value;if(!val.trim()){toast('HTML을 먼저 넣어주세요.');return;}replaceDocument(val,importName,'HTML 불러오기 전');};
+    $('importReplace').onclick=()=>{const val=$('importValue').value;if(!val.trim()){toast('HTML을 먼저 넣어주세요.');return;}replaceDocument(val,importName,'HTML 불러오기 전',null,productionTarget);};
     $('importAppend').onclick=()=>{const val=$('importValue').value;if(!val.trim())return;if(addHtml(val)!==false)closeModal();};
   }
   function exportDialog(){flush();
@@ -815,11 +828,22 @@
     }
     const missing=model.records.filter(r=>r.tag==='img'&&A.idOf(r.el?.getAttribute('src'))&&(!C.normalizeUrl(r.el.getAttribute('data-arca-publish'))||!C.safeUrl(r.el.getAttribute('data-arca-publish'),'media')));
     if(missing.length){showModal('게시용 주소 연결이 필요해요',`<p><strong>${missing.length}개 이미지</strong>에 게시용 주소가 없거나 올바르지 않아요. 배치는 보존돼 있어요.</p><div class="modal-actions"><button id="connectBeforeExport" class="primary">원본 이미지 · 주소 연결</button></div>`);$('connectBeforeExport').onclick=localImagesDialog;return;}
-    const changes=analysis.issues.filter(x=>x.level==='error'||/제외|출력|남겨|사라|바뀔 수|바꿔 출력|controls|투명 글자|충돌|목적지|조작부|스크롤|복사 순서|말줄임|화살표|시계 눈금|모바일에서 가로 넘침|포스터|음소거|전체 화면|반복 재생|자동 재생/.test(x.message));
+    const changes=analysis.issues.filter(x=>x.kind==='compat'||x.level==='error'||/제외|출력|남겨|사라|바뀔 수|바꿔 출력|controls|투명 글자|충돌|목적지|조작부|스크롤|복사 순서|말줄임|화살표|시계 눈금|모바일에서 가로 넘침|포스터|음소거|전체 화면|반복 재생|자동 재생/.test(x.message));
     const joiners=analysis.issues.filter(issue=>issue.kind==='zwj');
-    showModal('게시용 HTML 내보내기',`<p><strong>편집 중인 원본은 유지해요.</strong> 아래 결과만 아카라이브에 붙여넣으세요.</p><div class="export-summary">차단 ${analysis.errors}건 · 주의 ${analysis.warnings}건${changes.length?'<ul>'+changes.slice(0,30).map(x=>'<li>'+e(x.message)+'</li>').join('')+'</ul>':'<br>가이드 기준 차단 요소를 찾지 못했어요.'}</div><textarea id="exportValue" class="modal-code output" readonly aria-label="게시용 HTML"></textarea><p class="muted" style="margin-top:12px">게시 후 실제 모양을 확인해 주세요. ‘프로젝트 저장’은 나중에 이어서 편집할 원본을 보관해요.</p><div class="modal-actions"><button id="exportDownload">HTML 파일 저장</button><button id="exportCopy" class="primary">게시용 HTML 복사</button></div>`);
+    showModal('게시용 HTML 내보내기',`<p><strong>${targetLabel()} · 편집 중인 원본은 유지해요.</strong> 아래 결과만 아카라이브에 붙여넣으세요.</p><div class="export-summary">차단 ${analysis.errors}건 · 주의 ${analysis.warnings}건${changes.length?'<ul>'+changes.slice(0,30).map(x=>'<li>'+e(x.message)+'</li>').join('')+'</ul>':analysis.warnings?'':'<br>가이드 기준 차단 요소를 찾지 못했어요.'}${analysis.issues.length>Math.min(30,changes.length)?'<p>나머지 주의 사항과 원본 위치는 검사 탭에서 확인하세요.</p>':''}</div><textarea id="exportValue" class="modal-code output" readonly aria-label="게시용 HTML"></textarea><p class="muted" style="margin-top:12px">게시 후 실제 모양을 확인해 주세요. ‘프로젝트 저장’은 나중에 이어서 편집할 원본을 보관해요.</p><div class="modal-actions"><button id="exportDownload">HTML 파일 저장</button><button id="exportCopy" class="primary">게시용 HTML 복사</button></div>`);
     $('exportValue').insertAdjacentHTML('beforebegin','<label class="check-row"><input id="exportProtectColors" type="checkbox">색상 보호(시험) · 원본은 유지</label><p id="protectStatus" class="muted">밝은 종이 위의 본문은 투명 글자와 같은 위치의 그림자로 보호해요. 접기 제목과 링크는 직접 확인하세요.</p>');
     $('exportProtectColors').checked=protectColors;
+    const coverIssue=analysis.issues.find(x=>x.cover);
+    if(coverIssue){
+      const jump=document.createElement('button');
+      jump.type='button';
+      jump.textContent='R-C 배경 사진 · 호환성에서 분리하기';
+      jump.onclick=()=>{
+        closeModal();setRight('issues');goToIssue(coverIssue);
+        $('issues').querySelector('[data-fix-cover]')?.focus();
+      };
+      $('modalBody').querySelector('.export-summary').prepend(jump);
+    }
     if(joiners.length){
       const notice=document.createElement('p');
       notice.textContent=`등록 주의 · 조합형 이모지 연결 문자(ZWJ) ${joiners.length}곳. 원본 위치를 확인하고 이모지를 바꿔주세요.`;
@@ -839,7 +863,7 @@
         const result=enabled?await window.ArcaDark.exportProtected(analysis.html):{html:analysis.html};
         if(current!==request||!output.isConnected)return;
         output.value=result.html;
-        status.textContent=enabled?`밝은 배경 ${result.surfaces}개 · 글자 보호 ${result.colors}개 보정. 저장 후 앱과 웹 양쪽 테마에서 확인하세요.`:'보호 꺼짐 · 기존 게시용 HTML을 그대로 내보내요.';
+        status.textContent=enabled?`밝은 배경 ${result.surfaces}개 · 글자 보호 ${result.colors}개 보정. 저장 후 ${targetLabel()} 라이트·다크에서 확인하세요.`:'보호 꺼짐 · 기존 게시용 HTML을 그대로 내보내요.';
         copyButton.disabled=downloadButton.disabled=false;
       }catch(error){if(current===request&&output.isConnected){output.value='';status.textContent=error.message+' 보호를 끄고 다시 확인하세요.';}}
     };
@@ -954,9 +978,9 @@
   }
   function backupsDialog(){let items=[];try{items=JSON.parse(localStorage.getItem(BACKUPS)||'[]');}catch(_){}
     showModal('이전 문서 백업',`<p>불러오기·새 문서·삭제 전의 원본을 최대 8개 보관해요.<br>중요한 작업은 프로젝트 파일로도 저장해 주세요.</p>${items.length?items.map((x,i)=>`<div class="backup-row"><span>${e(new Date(x.at).toLocaleString('ko-KR'))}<br><small class="muted">${e(x.reason)} · ${(x.html.length/1024).toFixed(1)} KB</small></span><button data-restore="${i}">복원</button></div>`).join(''):'<p>아직 이전 백업이 없어요.</p>'}<div class="modal-actions"><button id="backupNow">현재 문서 백업</button></div>`);
-    $('backupNow').onclick=()=>{backup('직접 보관');backupsDialog();};document.querySelectorAll('[data-restore]').forEach(button=>button.onclick=()=>{const item=items[Number(button.dataset.restore)];replaceDocument(item.html,item.name,'백업 복원 전',item.uploadBatch);toast('백업을 복원했어요.');});
+    $('backupNow').onclick=()=>{backup('직접 보관');backupsDialog();};document.querySelectorAll('[data-restore]').forEach(button=>button.onclick=()=>{const item=items[Number(button.dataset.restore)];replaceDocument(item.html,item.name,'백업 복원 전',item.uploadBatch,item.productionTarget);toast('백업을 복원했어요.');});
   }
-  function helpDialog(){showModal('보고, 고치고, 바로 확인하기','<div class="help-steps"><strong>1</strong><div>미리보기에서 고칠 부분을 클릭하세요.<small>해당 HTML이 선택되고 오른쪽 속성이 열려요. 닫힌 접기는 구성 트리에서 안쪽 요소를 고르면 펼쳐져요.</small></div><strong>2</strong><div>내용·색상·여백을 바꾸세요.<small>코드도 함께 바뀌어요. 아래 HTML을 직접 수정해도 미리보기가 갱신돼요. 코드에서 커서를 놓으면 해당 요소가 표시돼요.</small></div><strong>3</strong><div>왼쪽에서 블록을 추가하거나 끌어 옮기세요.<small>오른쪽 아래에서 앞·뒤·안쪽 위치를 선택할 수 있어요. 표의 행·셀은 구조에 맞게 이동해요.</small></div><strong>4</strong><div>게시 예상 확인 → 게시용 HTML 내보내기.<small>실제 게시 결과와는 차이가 있을 수 있어요. 원본은 프로젝트 파일로 저장해 두세요.</small></div></div><p style="margin-top:22px">Ctrl+클릭 여러 개 선택 · Mac은 ⌘+클릭 · Esc 선택 해제<br>Ctrl S 저장 · Ctrl Z 되돌리기 · Ctrl Shift Z 다시 실행<br>미리보기 안에서 접기를 펼쳐보는 동작은 원본의 기본 펼침 상태를 바꾸지 않아요. ‘처음부터 펼쳐 놓기’ 속성으로 설정하세요.</p>');}
+  function helpDialog(){showModal('보고, 고치고, 바로 확인하기','<div class="help-steps"><strong>1</strong><div>미리보기에서 고칠 부분을 클릭하세요.<small>해당 HTML이 선택되고 오른쪽 속성이 열려요. 닫힌 접기는 구성 트리에서 안쪽 요소를 고르면 펼쳐져요.</small></div><strong>2</strong><div>내용·색상·여백을 바꾸세요.<small>코드도 함께 바뀌어요. 아래 HTML을 직접 수정해도 미리보기가 갱신돼요. 코드에서 커서를 놓으면 해당 요소가 표시돼요.</small></div><strong>3</strong><div>왼쪽에서 블록을 추가하거나 끌어 옮기세요.<small>오른쪽 아래에서 앞·뒤·안쪽 위치를 선택할 수 있어요. 표의 행·셀은 구조에 맞게 이동해요.</small></div><strong>4</strong><div>게시 예상 확인 → 게시용 HTML 내보내기.<small>미리보기 위의 제작 대상에서 PC + 공식 앱 또는 PC 전용을 선택하세요. 이 선택은 검사에 쓰이며 PC·모바일 너비와 독립적이에요. 실제 게시 결과는 다를 수 있어요. 원본은 프로젝트 파일로 저장해 두세요.</small></div></div><p style="margin-top:22px">Ctrl+클릭 여러 개 선택 · Mac은 ⌘+클릭 · Esc 선택 해제<br>Ctrl S 저장 · Ctrl Z 되돌리기 · Ctrl Shift Z 다시 실행<br>미리보기 안에서 접기를 펼쳐보는 동작은 원본의 기본 펼침 상태를 바꾸지 않아요. ‘처음부터 펼쳐 놓기’ 속성으로 설정하세요.</p>');}
   // UI bindings
   $('contextDeleteImage').onclick=deleteSelectedImage;$('mobileDeleteImage').onclick=deleteSelectedImage;
   document.addEventListener('pointerdown',ev=>{if(!$('imageMenu').contains(ev.target))$('imageMenu').hidden=true;});
@@ -990,6 +1014,22 @@
   $('tree').ondragover=ev=>{if(!dragged)return;ev.preventDefault();document.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));ev.target.closest('[data-id]')?.classList.add('drag-over');};
   $('tree').ondrop=ev=>{ev.preventDefault();const row=ev.target.closest('[data-id]');if(row&&dragged)performMove(dragged,row.dataset.id,$('insertPosition').value,true);dragged=null;document.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));};
   $('tree').ondragend=()=>{dragged=null;document.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));};
+  $('productionTarget').onchange=event=>{
+    const next=targetOf(event.target.value);
+    flush();
+    if(next===productionTarget)return;
+    productionTarget=next;
+    // No source edits or frame reload. Keep the open panels, selection and playback.
+    const liveIssues=analysis.issues.filter(x=>x.darkMode||x.imageSize);
+    analysis=C.analyze(model,productionTarget);
+    analysis.issues.push(...liveIssues);
+    analysis.warnings+=liveIssues.length;
+    if(frameReady&&width===360&&productionTarget==='shared')checkMobileOverflow(frame.contentDocument);
+    renderIssues();
+    if(selected?.tag==='video')renderInspector();
+    scheduleSave();
+    toast(targetLabel()+' 기준으로 검사했어요. 미리보기 너비는 그대로예요.');
+  };
   code.oninput=()=>commit(code.value,'코드 수정 → 미리보기 갱신','code',code.selectionStart,260);
   code.onscroll=()=>$('lineNumbers').scrollTop=code.scrollTop;
   const codeSelect=()=>{if(syncTimer)return;const rec=C.atOffset(model,code.selectionStart);if(rec?.id!==selected?.id||selectedIds.size>1)select(rec,{scrollPreview:true});};
@@ -1070,7 +1110,33 @@
       $('lineNumbers').scrollTop=code.scrollTop;
     }
   }
-  $('issues').onclick=ev=>{const b=ev.target.closest('[data-issue]');if(b)goToIssue(analysis.issues[Number(b.dataset.issue)]);};
+  $('issues').onclick=ev=>{
+    const fix=ev.target.closest('[data-fix-cover]');
+    if(!fix){
+      const row=ev.target.closest('[data-issue]');
+      if(row)goToIssue(analysis.issues[Number(row.dataset.issue)]);
+      return;
+    }
+    const before=model,issue=analysis.issues[Number(fix.dataset.fixCover)];
+    flush();
+    if(before!==model||!issue?.cover||!analysis.issues.includes(issue)){
+      toast('원문이 바뀌었어요. 새 검사 목록에서 배경을 다시 선택하세요.');return;
+    }
+    const next=C.splitCover(model,issue);
+    if(!next)return;
+    // Verify the proposed edit against the same publishing rules before writing a history entry.
+    const checked=C.analyze(C.parse(next),productionTarget);
+    const card=checked.clean.querySelector(`[${model.attr}="${issue.id}"]`);
+    if(checked.errors>=analysis.errors||!card?.style.backgroundImage.startsWith('url(')||
+       !card.firstElementChild?.style.backgroundImage.startsWith('linear-gradient(')){
+      toast('분리 결과를 확인할 수 없어 원본을 유지했어요. 배경과 보관용 사진을 확인하세요.');return;
+    }
+    commit(next,'R-B · 사진과 그라데이션 분리','command',issue.offset);
+    highlight(true);
+    toast(issue.cover.updated?'색을 분리하고 보관 주소도 적용했어요.':'사진과 그라데이션을 분리했어요.');
+    const focus=$('issues').querySelector('button')||document.querySelector('[data-right="issues"]');
+    focus?.focus({preventScroll:true});
+  };
   const groups={site:'아카라이브 · 선택과 효과',design:'직접 디자인하기',structure:'구성',text:'글',content:'사진 · 콘텐츠',detail:'꾸미기'};
   $('library').innerHTML=Object.entries(groups).map(([key,label])=>`<h3 class="library-group">${label}</h3><div class="component-grid">${B.specs.filter(s=>s[0]===key).map(s=>`<button class="component-button" data-component="${s[1]}"><span>${e(s[2])}</span>${s[3]}</button>`).join('')}</div>`).join('');
   $('library').onclick=ev=>{const b=ev.target.closest('[data-component]');if(!b)return;addComponent(b.dataset.component);};
@@ -1086,7 +1152,7 @@
   $('localImages').onclick=localImagesDialog;
   $('images').onclick=imagesDialog;$('help').onclick=helpDialog;$('importHtml').onclick=importDialog;$('exportHtml').onclick=exportDialog;$('backups').onclick=backupsDialog;
   $('newDoc').onclick=()=>{showModal('새 문서 시작하기','<p>지금 작업은 교체 전에 백업돼요.</p><div class="new-options"><button id="newBlank"><b>빈 문서</b><small>처음부터 자유롭게 구성하기</small></button><button id="newSample"><b>예시 문서</b><small>나의 작은 기록실에서 시작하기</small></button></div>');$('newBlank').onclick=()=>replaceDocument(B.blank(),'새 문서','새 문서 시작 전');$('newSample').onclick=()=>replaceDocument(B.starter('decorated'),'나의 기록','예시 문서 시작 전');};
-  $('openProject').onclick=()=>readFile('.json',async(text,name)=>{const raw=JSON.parse(text),data=A.unpack(raw);try{await A.put(data.assets);}catch(_){assetStorageOk=false;toast('이미지는 이번 작업에서 사용할 수 있지만 자동 보관은 실패했어요. 프로젝트로 저장하세요.');}for(const item of data.assets)assets.set(item.id,item);replaceDocument(data.html,data.name||name.replace(/\.json$/,''),'프로젝트 열기 전',U.remapBatch(raw.uploadBatch,data.assetIdMap));},150);
+  $('openProject').onclick=()=>readFile('.json',async(text,name)=>{const raw=JSON.parse(text),data=A.unpack(raw);try{await A.put(data.assets);}catch(_){assetStorageOk=false;toast('이미지는 이번 작업에서 사용할 수 있지만 자동 보관은 실패했어요. 프로젝트로 저장하세요.');}for(const item of data.assets)assets.set(item.id,item);replaceDocument(data.html,data.name||name.replace(/\.json$/,''),'프로젝트 열기 전',U.remapBatch(raw.uploadBatch,data.assetIdMap),raw.productionTarget);},150);
   $('saveProject').onclick=()=>{flush();backup('프로젝트 저장');download(JSON.stringify(project()),'application/json',filename+'.arca.json');toast(model.doc.querySelector('[data-arca-local-video]')?'프로젝트 저장 완료 · 기기 영상은 파일로 저장되지 않아요.':'원본 이미지를 포함해 프로젝트를 저장했어요.');};
   $('copySource').onclick=()=>{flush();copy(source);};$('downloadSource').onclick=()=>{flush();download(source,'text/html',filename+'-원본.html');};
   $('undo').onclick=()=>history('undo');$('redo').onclick=()=>history('redo');
@@ -1098,6 +1164,6 @@
   new ResizeObserver(()=>{
     if(!layoutRequest)layoutRequest=requestAnimationFrame(()=>{layoutRequest=0;layoutFrame();});
   }).observe($('canvasArea'));
-  window.addEventListener('beforeunload',()=>{try{localStorage.setItem(KEY,JSON.stringify({version:1,html:source,name:filename,uploadBatch}));}catch(_){}});
+  window.addEventListener('beforeunload',()=>{try{localStorage.setItem(KEY,JSON.stringify({version:1,html:source,name:filename,uploadBatch,productionTarget}));}catch(_){}});
   sync();if(saved)$('changeSummary').textContent='이전에 편집하던 문서를 복원했어요';
 })();

@@ -1,4 +1,4 @@
-/* v8.0 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
+/* v8.2 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
    The stylesheet below belongs exclusively to the builder's preview frame. */
 (() => {
   'use strict';
@@ -30,11 +30,14 @@
     }
     return false;
   }
-  function filter(el,rec,add){
+  function filter(el,rec,add,target='shared'){
+    const shared=target!=='pc';
+    const compat=msg=>add(rec,'warn',msg,'compat');
     const warn=msg=>add(rec,'warn',msg);
     const kept=new Set(),removed=[];
+    const fade=el.matches('span.progress > span.progress-bar.progress-bar-animated.fadeIn:not(.progress-bar-striped)');
     for(const name of el.classList){
-      if(/^fr-/.test(name)||(el.localName==='span'&&permitted.has(name)))kept.add(name);
+      if(/^fr-/.test(name)||(el.localName==='span'&&permitted.has(name))||(name==='fadeIn'&&fade))kept.add(name);
       else removed.push(name);
     }
     const has=name=>kept.has(name);
@@ -57,14 +60,14 @@
         if(!grid)discard('overflow-x-auto');
         if(!grid&&![el.style.height,el.style.maxHeight].some(isBounded))discard('overflow-auto');
       }
-      if(has('overflow-y-auto')||has('overflow-x-auto')||has('overflow-auto'))
-        warn('앱에서는 스크롤 창 밖으로 내용이 넘칠 수 있어요. 중요한 글은 높이 제한을 풀거나 접기에 넣으세요.');
+      if(shared&&(has('overflow-y-auto')||has('overflow-x-auto')||has('overflow-auto')))
+        compat('앱에서는 스크롤 창 밖으로 내용이 넘칠 수 있어요. 중요한 글은 높이 제한을 풀거나 접기에 넣으세요.');
       if(!has('overflow-hidden')||!['clip','ellipsis'].includes(el.style.textOverflow))discard('text-nowrap');
-      if(has('text-truncate')||has('text-nowrap'))
-        warn('앱에서는 말줄임이나 잘림이 풀려 여러 줄로 보일 수 있어요. 아래 내용과 겹치지 않는지 확인하세요.');
+      if(shared&&(has('text-truncate')||has('text-nowrap')))
+        compat('앱에서는 말줄임이나 잘림이 풀려 여러 줄로 보일 수 있어요. 아래 내용과 겹치지 않는지 확인하세요.');
       if(!has('icon-link')||!has('icon-link-hover')||!el.querySelector(':scope > span.bi'))discard('icon-link','icon-link-hover');
       if(!parent?.matches('span.icon-link.icon-link-hover'))discard('bi');
-      if(has('icon-link'))warn('앱에서는 터치해도 화살표가 움직이지 않을 수 있어요. 링크의 목적을 글자로도 알려 주세요.');
+      if(shared&&has('icon-link'))compat('앱에서는 터치해도 화살표가 움직이지 않을 수 있어요. 링크의 목적을 글자로도 알려 주세요.');
       if(has('position-sticky')||has('sticky-top')){
         const box=parent?.closest(scrollParent);
         if(!box||![box.style.height,box.style.maxHeight].some(isBounded)){
@@ -77,8 +80,9 @@
       if(has('pe-none')&&(el.textContent.trim()||el.querySelector('a,summary,details,img,video')))discard('pe-none');
       if(has('user-select-none')&&!parent?.closest('summary'))discard('user-select-none');
       if(has('user-select-all')){
-        if(copyOrderRisk(el))warn('화면과 복사 순서가 다를 수 있어요. 본문을 읽는 순서대로 배치하고 평문으로 붙여넣어 확인하세요.');
-        if(el.querySelector('details details,span.user-select-all'))warn('중첩 선택은 닫힌 내용까지 복사될 수 있어요. 같은 깊이의 접기로 나누세요.');
+        if(shared)compat('PC 웹에서 짧게 끌어 전체 선택한 사례예요. 앱에서는 길게 눌러 직접 범위를 선택하도록 안내하세요. 복사는 별도 동작이에요.');
+        if(copyOrderRisk(el))compat('화면과 복사 순서가 다를 수 있어요. 본문을 읽는 순서대로 배치하고 평문으로 붙여넣어 확인하세요.');
+        if(el.querySelector('details details,span.user-select-all'))compat('중첩 선택은 닫힌 내용까지 복사될 수 있어요. 같은 깊이의 접기로 나누세요.');
         if(el.textContent.includes('\u00a0'))warn('복사 영역의 장식 공백이 평문에 남을 수 있어요.');
         if(el.querySelector('summary')&&[...el.querySelectorAll('summary')].some(s=>!s.querySelector('span.user-select-none')))warn('옵션 제목이 복사될 수 있어요. 제목 글자를 span.user-select-none으로 감싸세요.');
       }
@@ -94,12 +98,14 @@
       if(!has('d-flex'))discard('flex-column','flex-md-row');
       if(!has('ratio'))discard('ratio-1x1','ratio-4x3','ratio-16x9','ratio-21x9');
       if(!has('spinner-border'))discard('spinner-border-sm');
+      else if(shared)compat('spinner-border로 만든 회전 바늘은 PC 웹에서 돌고 공식 앱에서는 멈췄어요. 일반 고리의 표시·회전은 별도로 확인하세요.');
       if(!has('spinner-grow'))discard('spinner-grow-sm');
       if(!parent?.matches('span.progress'))discard('progress-bar');
       if(!has('progress-bar'))discard('progress-bar-striped','progress-bar-animated');
-      if(!has('progress-bar-striped'))discard('progress-bar-animated');
+      if(!has('progress-bar-striped')&&!fade)discard('progress-bar-animated');
+      if(shared&&has('progress-bar-animated'))compat('진행 막대의 '+(fade?'밝기 변화는':'줄무늬 이동은')+' PC에서 확인했고 앱은 판정 보류예요. 진행 수치를 글자로도 넣어 주세요.');
       if(!has('emoticon')||!has('blur')||!parent?.closest('span.user-recent'))discard('emoticon','blur');
-      if(has('blur')&&!parent.closest('span.user-recent').parentElement?.querySelector('details'))warn('터치 화면에서도 읽을 수 있도록 흐림 효과 옆에 접기를 추가하세요.');
+      if(shared&&has('blur')&&!parent.closest('span.user-recent').parentElement?.querySelector('details'))warn('터치 화면에서도 읽을 수 있도록 흐림 효과 옆에 접기를 추가하세요.');
     }
     if(removed.length)warn('이 위치에서 지원하지 않는 클래스는 게시용 출력에서 제외돼요. '+removed.join(' '));
     if(kept.size)el.setAttribute('class',[...kept].join(' '));else el.removeAttribute('class');
@@ -141,10 +147,12 @@
     span.spinner-grow{background:currentColor}
     span.spinner-border-sm,span.spinner-grow-sm{width:1em;height:1em}
     @keyframes arcaStripe{to{background-position:16px 0}}
+    @keyframes arcaFade{from{opacity:0}to{opacity:1}}
     @keyframes arcaSpin{to{transform:rotate(360deg)}}
     @keyframes arcaPulse{from{transform:scale(.2);opacity:0}to{transform:scale(1);opacity:1}}
     @media(prefers-reduced-motion:no-preference){
       span.progress-bar-animated{animation:arcaStripe 1s linear infinite}
+      span.progress>span.progress-bar.progress-bar-animated.fadeIn:not(.progress-bar-striped){animation:arcaFade 1s linear infinite}
       span.spinner-border{animation:arcaSpin .8s linear infinite}
       span.spinner-grow{animation:arcaPulse .8s ease infinite alternate}
     }
