@@ -4,7 +4,7 @@
   const VOID = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
   const ALLOWED = new Set('strong em u s del ins sub sup pre a img video iframe span div br hr p h1 h2 h3 h4 h5 h6 blockquote details summary ul ol li table thead tbody tr th td ruby rt time'.split(' '));
   const DROP = new Set('script style link meta base object embed template noscript input select textarea button audio source picture svg math'.split(' '));
-  const BLOCK_PROP = /^(position|top|right|bottom|left|inset(?:-.*)?|z-index|overflow(?:-.*)?|gap|row-gap|column-gap|grid(?:-.*)?|transform(?:-.*)?|animation(?:-.*)?|transition(?:-.*)?|opacity|filter|backdrop-filter|clip-path|mask(?:-.*)?|-webkit-.*|cursor|pointer-events|user-select|resize|writing-mode|content|mix-blend-mode|isolation|outline(?:-.*)?|flex(?:-.*)?|justify-content|align-items|align-content|place-.*)$/i;
+  const BLOCK_PROP = /^(position|top|right|bottom|left|inset(?:-.*)?|z-index|overflow(?:-.*)?|rotate|translate|scale|(?:min-|max-)?(?:inline|block)-size|scroll-(?:snap|padding|margin)(?:-.*)?|scrollbar-(?:color|width)|line-break|tab-size|image-rendering|object-position|justify-items|justify-self|gap|row-gap|column-gap|grid(?:-.*)?|transform(?:-.*)?|animation(?:-.*)?|transition(?:-.*)?|opacity|filter|backdrop-filter|clip-path|mask(?:-.*)?|-webkit-.*|cursor|pointer-events|user-select|resize|writing-mode|content|mix-blend-mode|isolation|outline(?:-.*)?|flex(?:-.*)?|justify-content|align-items|align-content|place-.*)$/i;
   const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const imageStyle = 'max-width:100%;border:0;';
   function tagEnd(source, start) {
@@ -105,6 +105,10 @@
   function openingWith(rec, attrs) {
     const el = rec.el.cloneNode(false);
     for (const key of Object.keys(attrs)) { if (attrs[key] === null || attrs[key] === '') el.removeAttribute(key); else el.setAttribute(key,attrs[key]); }
+    if(attrs.style){
+      const original=rec.el.getAttribute('style')||'';
+      restoreLayoutSpelling(el,/\bword-wrap\s*:/i.test(original),/\bflex-(?:wrap|direction)\s*:/i.test(original)&&!/\bflex-flow\s*:/i.test(original));
+    }
     el.removeAttribute(rec.marker);
     const html = el.outerHTML; return html.slice(0,tagEnd(html,1));
   }
@@ -351,10 +355,77 @@
     image.removeAttribute('data-arca-image-frame');
     image.setAttribute('style',imageStyle);
   }
-  // Guide `8-1A. Container declarations and declarations on direct children are distinct.
-  function inlineFlexRule(el,prop){
-    if(el.style.display==='inline-flex' && /^(?:flex-wrap|flex-direction|gap|row-gap|column-gap|justify-content|align-items)$/.test(prop))return true;
-    return el.parentElement?.style.display==='inline-flex' && /^(?:flex|flex-grow|flex-shrink|flex-basis)$/.test(prop);
+  // Inspect declarations before CSSOM expands grid/flow shorthands and aliases.
+  // Only split at the top level. A string, URL or comment may contain delimiters.
+  function mapDeclarations(css,visit){
+    let from=0,depth=0,quote='',result='';
+    for(let i=0;i<=css.length;i++){
+      const c=css[i];
+      if(i===css.length||(!quote&&!depth&&c===';')){
+        const part=css.slice(from,i);
+        const plain=part.replace(/\/\*[\s\S]*?\*\//g,'');
+        const name=plain.slice(0,Math.max(0,plain.indexOf(':'))).trim().toLowerCase();
+        const mapped=visit(name,part);
+        if(mapped)result+=mapped+(c===';'?';':'');
+        from=i+1;
+      }else if(c==='\\')i++;
+      else if(quote){if(c===quote)quote='';}
+      else if(c==='"'||c==="'")quote=c;
+      else if(c==='/'&&css[i+1]==='*'){
+        const end=css.indexOf('*/',i+2);
+        if(end<0)return result+css.slice(from);
+        i=end+1;
+      }else if(c==='('||c==='['||c==='{')depth++;
+      else if(c===')'||c===']'||c==='}')depth=Math.max(0,depth-1);
+    }
+    return result;
+  }
+  function prepareLayout(el,rec,add){
+    const css=el.getAttribute('style')||'';
+    if(!/(?:grid|flex-flow|word-wrap|overflow-wrap)/i.test(css))return false;
+    let wordWrap=false;
+    const kept=mapDeclarations(css,(name,part)=>{
+      if(/^(?:grid|grid-template|grid-(?:row-|column-)?gap|flex-flow)$/.test(name)){
+        add(rec,'error',name+' 단축 표기나 별칭은 게시용 출력에서 제외해요. 행·열, 간격, 방향과 줄바꿈을 각각 지정하세요.');
+        return '';
+      }
+      if(name==='overflow-wrap'){
+        add(rec,'error','overflow-wrap은 게시용 출력에서 제외해요. 긴 단어는 word-wrap:break-word를 사용하세요.');
+        return '';
+      }
+      if(name==='word-wrap')wordWrap=true;
+      return part;
+    });
+    if(kept!==css)el.setAttribute('style',kept);
+    return wordWrap;
+  }
+  // CSSOM merges separate flow properties and canonicalizes word-wrap after
+  // unrelated edits. Restore only the spellings accepted by the post editor.
+  function restoreLayoutSpelling(el,wrap=true,flow=true){
+    const css=el.getAttribute('style')||'';
+    if(!/(?:overflow-wrap|flex-flow)\s*:/i.test(css))return;
+    const next=mapDeclarations(css,(name,part)=>{
+      if(wrap&&name==='overflow-wrap')return part.replace(/overflow-wrap/i,'word-wrap');
+      if(flow&&name==='flex-flow'){
+        const props=['flex-direction','flex-wrap'];
+        if(props.every(p=>el.style.getPropertyValue(p)))
+          return props.map(p=>p+':'+el.style.getPropertyValue(p)+(el.style.getPropertyPriority(p)?' !important':'')).join(';');
+      }
+      return part;
+    });
+    if(next!==css)el.setAttribute('style',next);
+  }
+  function layoutRule(el,prop){
+    const parent=el.parentElement;
+    const flex=node=>node&&(node.style.display==='inline-flex'||(node.matches('div,span')&&node.style.display==='flex')||node.matches('span.d-flex'));
+    const grid=node=>node&&node.matches('div,span')&&(node.style.display==='grid'||node.matches('span.d-grid'));
+    if(prop==='display')return el.matches('div,span')&&/^(?:grid|flex)$/.test(el.style.display);
+    if(prop==='justify-content'&&el.matches('span.icon-link')&&el.querySelector(':scope > span.bi'))return true;
+    if(/^(?:gap|row-gap|column-gap|justify-content|align-content|align-items)$/.test(prop))return flex(el)||grid(el);
+    if(/^grid-template-(?:columns|rows)$/.test(prop))return grid(el);
+    if(/^(?:flex-direction|flex-wrap)$/.test(prop))return flex(el);
+    if(/^(?:flex|flex-grow|flex-shrink|flex-basis)$/.test(prop))return flex(parent);
+    return false;
   }
   function checkPersistence(el,tag,rec,add){
     const warn=message=>add(rec,'warn',message);
@@ -375,6 +446,7 @@
   }
   function analyze(model) {
     const issues = [];
+    let videoNotice=false;
     const photos=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
     const add = (r,level,message) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0)});
     for(const {rec,message} of model.diagnostics)add(rec,'warn',message);
@@ -384,7 +456,7 @@
       issues.push({kind:'zwj',level:'warn',offset,end:offset+match[0].length,line:model.lineAt(offset),
         message:'조합형 이모지 연결 문자(ZWJ)가 있어 글 등록이 실패할 수 있어요. 해당 이모지를 단일 이모지나 글자로 바꿔주세요.'});
     }
-    const clean = model.doc.cloneNode(true);
+    const clean = model.doc.cloneNode(true),layoutTargets=[];
     const comments = clean.createTreeWalker(clean,128), remove = []; while(comments.nextNode())remove.push(comments.currentNode);
     for(const comment of remove){add(null,'error','HTML 주석은 게시용 출력에서 제거돼요.');comment.remove();}
     const normalize = {b:'strong',i:'em',strike:'s',tfoot:'tbody'};
@@ -422,7 +494,10 @@
         if(tag==='video'){
           if(!el.hasAttribute('controls'))add(rec,'warn','영상에 controls가 없어요. 게시 후 수동으로 재생할 수 있도록 재생 조작부를 켜세요.');
           if(el.hasAttribute('autoplay'))add(rec,'warn','자동 재생은 보장되지 않아요. 재생 버튼으로 시작할 수 있게 안내하세요.');
-          if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙을 수 있어요. 한 번만 재생되는지 확인하세요.');
+          if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙어 반복 재생될 수 있어요.');
+          if(!el.hasAttribute('muted'))add(rec,'warn','저장 후 muted가 다시 붙을 수 있어요. 소리가 필요하면 재생 후 음소거를 해제하도록 안내하세요.');
+          if(el.hasAttribute('poster'))add(rec,'warn','지정한 포스터 대신 첫 프레임이 보일 수 있어요. 필수 대표 그림은 영상 밖에도 넣으세요.');
+          if(!videoNotice){videoNotice=true;add(rec,'warn','앱에서는 전체 화면 버튼이 비활성화될 수 있어요. 본문 폭에서 자막을 확인하고 재생·음소거 해제 방법을 안내하세요.');}
           if(src&&!/(^|\.)arca\.live$/i.test(new URL(src).hostname))add(rec,'warn','외부 MP4는 차단될 수 있어요. 같은 글에 영상을 올리고 전체 주소를 사용하세요.');
           const poster=el.getAttribute('poster');
           if(poster&&(!mediaUrl(poster)||expiryInfo(poster)?.expired))add(rec,'warn','대표 이미지 주소와 만료 시각을 확인하세요.');
@@ -442,6 +517,8 @@
       el.removeAttribute('data-arca-photo-box');
       el.removeAttribute('data-arca-note');
       el.removeAttribute('data-arca-pair');
+      const authoredWrap=prepareLayout(el,rec,add);
+      if(authoredWrap||(el.style.flexDirection&&el.style.flexWrap))layoutTargets.push(el);
       checkPersistence(el,tag,rec,add);
       for(const a of [...el.attributes]) {
         const name=a.name.toLowerCase(),value=a.value;
@@ -522,7 +599,14 @@
         // Chromium exposes authored border-spacing as two internal WebKit longhands.
         // Inspect the authored declaration rather than flagging browser internals.
         if(/^(-webkit-border-horizontal-spacing|-webkit-border-vertical-spacing)$/.test(prop)&&!new RegExp('(?:^|;)\\s*'+prop+'\\s*:','i').test(rec.el.getAttribute('style')||''))continue;
-        if((BLOCK_PROP.test(prop)&&!inlineFlexRule(el,prop))||(prop==='display'&&/^(flex|grid|inline-grid)$/i.test(value.trim()))||/url\s*\(|conic-gradient\s*\(/i.test(value)) {add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;}
+        const layout=BLOCK_PROP.test(prop)||(prop==='display'&&/^(flex|grid|inline-grid)$/i.test(value.trim()));
+        const conic=/(?:^|[^\w-])conic-gradient\s*\(/i.test(value);
+        const keepWrap=prop==='overflow-wrap'&&authoredWrap&&/^(?:normal|break-word)$/i.test(value.trim());
+        if((layout&&!keepWrap&&!layoutRule(el,prop))||/url\s*\(/i.test(value)||conic){
+          add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;
+        }
+        if(/(?:^|[^\w-])repeating-conic-gradient\s*\(/i.test(value))add(rec,'warn','반복 원뿔 그라데이션은 시계 눈금 예제에서 확인했어요. 다른 모양은 게시 후 확인하세요.');
+        if(prop==='display'&&value==='grid'&&(!style.gridTemplateColumns||el.localName==='span'))add(rec,'warn','격자 열 너비와 간격을 지정하고 모바일에서 가로 넘침을 확인하세요.');
         if(tag==='a'&&!/^text-decoration(?:-(?:line|style|color|thickness))?$/.test(prop)){add(rec,'warn',`링크의 ${prop} 스타일을 제외해요. 모양은 링크 안쪽 span에 넣으세요.`);style.removeProperty(prop);continue;}
         if(/var\s*\(/i.test(value))add(rec,'warn',`${prop}의 var()는 변수 선언이 사라지면 대체값을 쓰거나 무효가 돼요.`);
         else if(/calc\s*\(|clamp\s*\(/i.test(value))add(rec,'warn',`${prop}의 함수 값은 실제 게시 환경에서 확인이 필요해요.`);
@@ -556,6 +640,7 @@
     for(const records of hiddenPhotos.values())for(const rec of records){
       if(!photoIds.has(rec.id))add(rec,'warn','배경과 연결되지 않은 숨김 이미지예요. 주소와 크기를 확인하세요.');
     }
+    for(const el of layoutTargets)restoreLayoutSpelling(el);
     const body=clean.body;
     let output=body.innerHTML;
     if(body.hasAttribute('style')){const wrapper=clean.createElement('div');wrapper.setAttribute('style',body.getAttribute('style'));wrapper.innerHTML=output;output=wrapper.outerHTML;}
@@ -621,5 +706,5 @@
     const bodyAttrs=[...doc.body.attributes].map(a=>' '+a.name+'="'+escape(a.value)+'"').join('');
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:min(80px,100%);min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
   }
-  window.ArcaCore={VOID,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
+  window.ArcaCore={VOID,restoreLayoutSpelling,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
 })();

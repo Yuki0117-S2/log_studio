@@ -1,4 +1,4 @@
-/* v7.1 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
+/* v8.0 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
    The stylesheet below belongs exclusively to the builder's preview frame. */
 (() => {
   'use strict';
@@ -6,12 +6,30 @@
     'user-select-all user-select-none d-block d-none d-md-block d-md-none '+
     'd-flex flex-column flex-md-row d-grid ratio ratio-1x1 ratio-4x3 ratio-16x9 ratio-21x9 '+
     'position-relative position-absolute top-0 bottom-0 start-0 end-0 start-50 translate-middle-x pe-none '+
-    'overflow-hidden overflow-y-auto position-sticky sticky-top '+
+    'overflow-hidden overflow-y-auto overflow-x-auto overflow-auto position-sticky sticky-top '+
+    'text-nowrap text-truncate icon-link icon-link-hover bi '+
     'spinner-border spinner-grow spinner-border-sm spinner-grow-sm progress progress-bar progress-bar-striped progress-bar-animated '+
     'user-recent emoticon blur'
   ).split(' '));
   const narrow='span.d-block.d-md-none',wide='span.d-none.d-md-block';
   const scrollParent='span.overflow-y-auto';
+  const isBounded=v=>parseFloat(v)>0||/^(?:calc|clamp|min|max)\(/.test(v);
+  // CSS15 C. Equal or increasing order values leave source order intact.
+  function copyOrderRisk(root){
+    for(const row of [root,...root.querySelectorAll('[style],span.d-flex,span.d-grid')]){
+      if(!['flex','inline-flex','grid'].includes(row.style.display)&&!row.matches('span.d-flex,span.d-grid'))continue;
+      const reverse=/-reverse$/.test(row.style.flexDirection)||row.style.flexWrap==='wrap-reverse';
+      let previous;
+      for(const node of row.childNodes){
+        if(node.nodeType===3?!node.textContent.trim():node.nodeType!==1||node.style.display==='none')continue;
+        // Non-empty text forms an anonymous flex item with order 0.
+        const order=Number(node.style?.order||0);
+        if(previous!==undefined&&(reverse||!Number.isFinite(order)||!Number.isFinite(previous)||order<previous))return true;
+        previous=order;
+      }
+    }
+    return false;
+  }
   function filter(el,rec,add){
     const warn=msg=>add(rec,'warn',msg);
     const kept=new Set(),removed=[];
@@ -34,9 +52,22 @@
           warn('배치 요소가 상자 밖의 글이나 링크를 가리지 않는지 확인하세요.');
         }
       }
+      if(has('overflow-x-auto')||has('overflow-auto')){
+        const grid=(el.style.display==='grid'||has('d-grid'))&&el.style.gridTemplateColumns&&el.style.gridTemplateColumns!=='none';
+        if(!grid)discard('overflow-x-auto');
+        if(!grid&&![el.style.height,el.style.maxHeight].some(isBounded))discard('overflow-auto');
+      }
+      if(has('overflow-y-auto')||has('overflow-x-auto')||has('overflow-auto'))
+        warn('앱에서는 스크롤 창 밖으로 내용이 넘칠 수 있어요. 중요한 글은 높이 제한을 풀거나 접기에 넣으세요.');
+      if(!has('overflow-hidden')||!['clip','ellipsis'].includes(el.style.textOverflow))discard('text-nowrap');
+      if(has('text-truncate')||has('text-nowrap'))
+        warn('앱에서는 말줄임이나 잘림이 풀려 여러 줄로 보일 수 있어요. 아래 내용과 겹치지 않는지 확인하세요.');
+      if(!has('icon-link')||!has('icon-link-hover')||!el.querySelector(':scope > span.bi'))discard('icon-link','icon-link-hover');
+      if(!parent?.matches('span.icon-link.icon-link-hover'))discard('bi');
+      if(has('icon-link'))warn('앱에서는 터치해도 화살표가 움직이지 않을 수 있어요. 링크의 목적을 글자로도 알려 주세요.');
       if(has('position-sticky')||has('sticky-top')){
         const box=parent?.closest(scrollParent);
-        if(!box||![box.style.height,box.style.maxHeight].some(v=>parseFloat(v)>0||/^(?:calc|clamp|min|max)\(/.test(v))){
+        if(!box||![box.style.height,box.style.maxHeight].some(isBounded)){
           warn('고정 제목에는 높이를 지정한 span.overflow-y-auto가 필요해요.');
           discard('position-sticky','sticky-top');
         }
@@ -46,6 +77,7 @@
       if(has('pe-none')&&(el.textContent.trim()||el.querySelector('a,summary,details,img,video')))discard('pe-none');
       if(has('user-select-none')&&!parent?.closest('summary'))discard('user-select-none');
       if(has('user-select-all')){
+        if(copyOrderRisk(el))warn('화면과 복사 순서가 다를 수 있어요. 본문을 읽는 순서대로 배치하고 평문으로 붙여넣어 확인하세요.');
         if(el.querySelector('details details,span.user-select-all'))warn('중첩 선택은 닫힌 내용까지 복사될 수 있어요. 같은 깊이의 접기로 나누세요.');
         if(el.textContent.includes('\u00a0'))warn('복사 영역의 장식 공백이 평문에 남을 수 있어요.');
         if(el.querySelector('summary')&&[...el.querySelectorAll('summary')].some(s=>!s.querySelector('span.user-select-none')))warn('옵션 제목이 복사될 수 있어요. 제목 글자를 span.user-select-none으로 감싸세요.');
@@ -92,6 +124,14 @@
     span.start-0{left:0!important}span.end-0{right:0!important}span.start-50{left:50%!important}
     span.translate-middle-x{transform:translateX(-50%)!important}
     span.overflow-hidden{overflow:hidden!important}span.overflow-y-auto{overflow-y:auto!important}
+    span.overflow-x-auto{overflow-x:auto!important}span.overflow-auto{overflow:auto!important}
+    span.text-truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    span.overflow-hidden.text-nowrap{white-space:nowrap!important}
+    span.icon-link.icon-link-hover{display:inline-flex;align-items:center;gap:.375rem}
+    @media(hover:hover) and (prefers-reduced-motion:no-preference){
+      span.icon-link.icon-link-hover>span.bi{transition:transform .15s ease-in-out}
+      span.icon-link.icon-link-hover:hover>span.bi{transform:translateX(.25em)}
+    }
     span.overflow-y-auto :is(span.position-sticky,span.sticky-top){position:sticky!important;z-index:1}
     span.progress{display:flex;height:16px;border-radius:8px;overflow:hidden;background-color:#e7e6f0}
     span.progress>span.progress-bar{display:block;height:100%;background-color:#8888CC}

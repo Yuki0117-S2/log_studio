@@ -232,7 +232,10 @@
       const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin');frame.setAttribute('aria-hidden','true');
       frame.style.cssText='position:fixed;left:-10000px;width:900px;height:1px;visibility:hidden;';
       const timer=setTimeout(()=>{frame.remove();reject(new Error('색상 보호 계산 시간이 초과됐어요.'));},8000);
-      frame.onload=()=>{try{const doc=frame.contentDocument;if(!doc?.body)throw new Error('색상 보호 계산을 열지 못했어요.');const counts=protect(doc);resolve({html:doc.body.innerHTML,...counts});}catch(error){reject(error);}finally{clearTimeout(timer);frame.remove();}};
+      frame.onload=()=>{try{const doc=frame.contentDocument;if(!doc?.body)throw new Error('색상 보호 계산을 열지 못했어요.');const counts=protect(doc);
+        // Color protection rewrites inline declarations through CSSOM.
+        for(const el of doc.body.querySelectorAll('[style*="overflow-wrap" i],[style*="flex-flow" i]'))window.ArcaCore?.restoreLayoutSpelling?.(el);
+        resolve({html:doc.body.innerHTML,...counts});}catch(error){reject(error);}finally{clearTimeout(timer);frame.remove();}};
       frame.srcdoc='<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;;"><style>body{margin:0;color:#eee;background:#222}</style></head><body>'+html+'</body></html>';
       document.body.append(frame);
     });

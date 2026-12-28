@@ -175,7 +175,7 @@
       $('clipClear').hidden=!fileId;
       const label=item?.type==='youtube'?'YouTube':item?'직접 영상 주소':'';
       $('clipStatus').textContent=[file?'기기 파일 · '+file.name:fileId?'이 탭에 원본이 없습니다. 파일을 다시 선택하거나 게시용 주소를 넣으세요.':'',label].filter(Boolean).join(' / ');
-      const guide='같은 글에 올린 영상과 포스터의 주소 전체를 사용하세요. 외부 영상은 차단될 수 있습니다. 재생 버튼으로 시작하고 게시 후 반복 여부를 확인하세요. 자동 시작이나 한 번만 재생되는 동작은 보장되지 않습니다.';
+      const guide='같은 글에 올린 영상과 포스터의 주소 전체를 사용하세요. 외부 영상은 차단될 수 있습니다. MP4는 저장 후 자동 시작이 풀리고 반복 재생과 음소거가 다시 켜질 수 있습니다. 재생 버튼을 누르고 필요하면 음소거를 해제하세요. 포스터 대신 첫 장면이 보이거나 앱에서 전체 화면이 안 될 수 있으니 본문 크기에서도 자막을 확인하세요.';
       $('clipHelp').textContent=yt?'유튜브는 재생 확인을 누르면 연결됩니다. 편집 화면에는 영상 위치만 표시합니다. 실제 게시 후 재생과 음소거를 확인하세요.':
         (file&&item?'편집 화면과 재생 확인에는 기기 파일을 사용합니다. 게시 예상에서는 연결한 주소로 재생하세요. ':item?'':originalHelp+' ')+guide;
       if(!yt)try{posterAddress(poster.value);}catch(err){report(err.message);}
