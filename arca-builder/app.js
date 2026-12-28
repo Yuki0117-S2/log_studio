@@ -600,7 +600,7 @@
   }
   function refreshImageInspector(){
       if(!selected?.el||!$('selectedImageThumb'))return;
-      const el=selected.el,url=localData(el.getAttribute('src'))||C.normalizeUrl(el.getAttribute('src')||''),thumb=$('selectedImageThumb'),status=$('selectedImageState'),expiry=C.expiryInfo(url);
+      const el=selected.el,url=localData(el.getAttribute('src'))||C.arcaPath(el.getAttribute('src'))||C.normalizeUrl(el.getAttribute('src')),thumb=$('selectedImageThumb'),status=$('selectedImageState'),expiry=C.expiryInfo(url);
       if(thumb.dataset.loadedUrl===url)return;thumb.dataset.loadedUrl=url;thumb.hidden=false;status.textContent='불러오는 중…';
       thumb.onload=()=>{status.textContent=`${thumb.naturalWidth} × ${thumb.naturalHeight}px`+(expiry?.expired?' · 주소의 만료 시각 지남':'');};
       thumb.onerror=()=>{thumb.hidden=true;status.textContent='불러오지 못했어요 · 만료/접근 제한/주소 확인';};

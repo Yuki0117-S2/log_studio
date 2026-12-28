@@ -107,7 +107,8 @@
     for (const key of Object.keys(attrs)) { if (attrs[key] === null || attrs[key] === '') el.removeAttribute(key); else el.setAttribute(key,attrs[key]); }
     if(attrs.style){
       const original=rec.el.getAttribute('style')||'';
-      restoreLayoutSpelling(el,/\bword-wrap\s*:/i.test(original),/\bflex-(?:wrap|direction)\s*:/i.test(original)&&!/\bflex-flow\s*:/i.test(original));
+      const keepWrap=restoreWrapFallback(rec.el,el);
+      restoreLayoutSpelling(el,!keepWrap&&/\bword-wrap\s*:/i.test(original),/\bflex-(?:wrap|direction)\s*:/i.test(original)&&!/\bflex-flow\s*:/i.test(original));
     }
     el.removeAttribute(rec.marker);
     const html = el.outerHTML; return html.slice(0,tagEnd(html,1));
@@ -213,6 +214,15 @@
     return placeImage(model,target,{src:null,'data-arca-publish':null,alt:'이미지'});
   }
   function normalizeUrl(value){const v=String(value||'').trim();return v.startsWith('//')?'https:'+v:v;}
+  // Keep relative paths intact for the post. Only previews need an Arca base.
+  function arcaPath(value){
+    const raw=String(value||'').trim();
+    if(!/^(?:\/(?!\/)|\.\.?\/)/.test(raw)||/[\x00-\x1f\x7f\\]/.test(raw))return '';
+    try{
+      const url=new URL(raw,'https://arca.live/');
+      return url.origin==='https://arca.live'&&!url.username&&!url.password?url.href:'';
+    }catch(_){return '';}
+  }
   // Validate without reserializing the signed query or changing its parameter order.
   function arcaPhoto(value){
     const src=normalizeUrl(value);
@@ -399,15 +409,38 @@
     if(kept!==css)el.setAttribute('style',kept);
     return wordWrap;
   }
-  // CSSOM merges separate flow properties and canonicalizes word-wrap after
-  // unrelated edits. Restore only the spellings accepted by the post editor.
+  // CSSOM keeps just one value for the two aliases. Keep the authored cascade
+  // in the editor when an unrelated edit leaves the effective wrap unchanged.
+  function restoreWrapFallback(original,edited){
+    const css=original.getAttribute('style')||'';
+    if(!/word-wrap/i.test(css)||!/overflow-wrap/i.test(css))return false;
+    const prop='overflow-wrap';
+    if(!original.style.getPropertyValue(prop)||
+       original.style.getPropertyValue(prop)!==edited.style.getPropertyValue(prop)||
+       original.style.getPropertyPriority(prop)!==edited.style.getPropertyPriority(prop))return false;
+    const aliases=new Set(['word-wrap',prop]),parts=[],names=new Set();
+    mapDeclarations(css,(name,part)=>{
+      if(aliases.has(name)){parts.push(part);names.add(name);}
+    });
+    if(names.size!==2)return false;
+    let restored=false;
+    const next=mapDeclarations(edited.getAttribute('style')||'',(name,part)=>{
+      if(!aliases.has(name))return part;
+      if(restored)return '';
+      restored=true;
+      return parts.join(';');
+    });
+    if(restored)edited.setAttribute('style',next);
+    return restored;
+  }
+  // CSSOM also folds pairs of longhands into shorthands stripped by the site.
   function restoreLayoutSpelling(el,wrap=true,flow=true){
     const css=el.getAttribute('style')||'';
-    if(!/(?:overflow-wrap|flex-flow)\s*:/i.test(css))return;
+    if(!/(?:overflow-wrap|flex-flow|place-content)\s*:/i.test(css))return;
     const next=mapDeclarations(css,(name,part)=>{
       if(wrap&&name==='overflow-wrap')return part.replace(/overflow-wrap/i,'word-wrap');
-      if(flow&&name==='flex-flow'){
-        const props=['flex-direction','flex-wrap'];
+      if((flow&&name==='flex-flow')||name==='place-content'){
+        const props=name==='place-content'?['align-content','justify-content']:['flex-direction','flex-wrap'];
         if(props.every(p=>el.style.getPropertyValue(p)))
           return props.map(p=>p+':'+el.style.getPropertyValue(p)+(el.style.getPropertyPriority(p)?' !important':'')).join(';');
       }
@@ -518,11 +551,12 @@
       el.removeAttribute('data-arca-note');
       el.removeAttribute('data-arca-pair');
       const authoredWrap=prepareLayout(el,rec,add);
-      if(authoredWrap||(el.style.flexDirection&&el.style.flexWrap))layoutTargets.push(el);
+      if(authoredWrap||(el.style.flexDirection&&el.style.flexWrap)||(el.style.alignContent&&el.style.justifyContent))layoutTargets.push(el);
       checkPersistence(el,tag,rec,add);
       for(const a of [...el.attributes]) {
         const name=a.name.toLowerCase(),value=a.value;
         if(name===model.attr)continue;
+        if(((tag==='a'&&name==='href')||(tag==='img'&&name==='src'))&&arcaPath(value))continue;
         if(name.startsWith('on') || ['srcdoc','formaction','action','srcset','ping','background'].includes(name)) {add(rec,'error',`${name} 속성을 게시용 출력에서 제거해요.`);el.removeAttribute(name);}
         if(['href','src','poster'].includes(name)&&!safeUrl(value,name==='href'?'link':'media')){add(rec,'error',`${name}: 공개 HTTP(S) 주소가 필요해요. 임시 파일·data 주소와 실행 주소는 내보내지 않아요.`);el.removeAttribute(name);}
         else if(name==='href'&&value.trim().startsWith('//'))el.setAttribute(name,normalizeUrl(value));
@@ -678,7 +712,15 @@
     for(const el of doc.querySelectorAll('*')) {
       for(const a of [...el.attributes])if(a.name.startsWith('on')||['action','formaction','srcdoc','srcset','ping'].includes(a.name))el.removeAttribute(a.name);
       if(['input','button','select','textarea'].includes(el.localName))el.setAttribute('disabled','');
-      if(el.hasAttribute('src')){if(!safeUrl(el.getAttribute('src'),'media'))el.removeAttribute('src');else el.setAttribute('src',normalizeUrl(el.getAttribute('src')));}
+      if(el.hasAttribute('src')){
+        const raw=el.getAttribute('src'),url=(el.localName==='img'&&arcaPath(raw))||normalizeUrl(raw);
+        if(!safeUrl(url,'media'))el.removeAttribute('src');else el.setAttribute('src',url);
+      }
+      if(el.localName==='a'&&el.hasAttribute('href')){
+        const raw=el.getAttribute('href'),path=arcaPath(raw);
+        if(path)el.setAttribute('href',path);
+        else if(!safeUrl(raw))el.removeAttribute('href');
+      }
       if(el.localName==='video'){
         const record=model.byId.get(el.getAttribute(model.attr));
         const id=record?.el?.getAttribute('data-arca-local-video');
@@ -706,5 +748,5 @@
     const bodyAttrs=[...doc.body.attributes].map(a=>' '+a.name+'="'+escape(a.value)+'"').join('');
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html{min-height:100%;background:${dark==='#000'?'#000':dark?'#222':'#fff'}}body{margin:0;padding:0;color:${dark?'#eee':'#24212d'};font-family:Arial,'Malgun Gothic',sans-serif;font-size:15px;line-height:1.7;overflow-wrap:anywhere}img{max-width:100%;height:auto}img[data-editor-empty-image]{display:inline-block;min-width:min(80px,100%);min-height:70px;background:#f5f5f5;border:1px dashed #aaaaaa;color:#666666;object-fit:contain;box-sizing:border-box}body{min-height:120px}</style>${headStyles}</head><body${bodyAttrs}>${doc.body.innerHTML}</body></html>`;
   }
-  window.ArcaCore={VOID,restoreLayoutSpelling,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
+  window.ArcaCore={VOID,restoreLayoutSpelling,captionEdit,applyImageEdits,mediaClasses,isStoredPhoto,blockedVideo,imageStyle,escape,parse,label,atOffset,patch,openingWith,canPlace,insertionPoint,move,imageTarget,placeImage,swapImages,clearImage,normalizeUrl,arcaPath,arcaPhoto,imageLimit,expiryInfo,extractImages,safeUrl,mediaUrl,analyze,captureDetails,restoreDetails,previewHtml};
 })();

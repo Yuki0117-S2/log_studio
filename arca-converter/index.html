@@ -490,12 +490,15 @@ function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').repl
 function escA(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function stripZwj(s,on){return on?String(s).replace(ZWJ_RE,''):String(s);}
 function zw(s){return stripZwj(s,$('zwjFix').checked);}
-function safeHref(u){u=(u||'').trim();if(!u)return '';return /^(https?:\/\/|\/\/|\/|\.\.?\/|#)/i.test(u)?u:'';}
+function postUrl(u){
+  if(!/^(?:https?:\/\/|\/|\.\.?\/)/i.test(u)||/[\\\u0000-\u001f\u007f]/.test(u))return '';
+  return u;
+}
+function safeHref(u){u=(u||'').trim();return u.charAt(0)==='#'?u:postUrl(u);}
 function safeMediaUrl(u,allowDataImg){
   u=(u||'').trim();if(!u)return '';
-  if(/^(https?:\/\/|\/\/|\/|\.\.?\/)/i.test(u))return u;
   if(allowDataImg&&/^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml)[;,]/i.test(u))return u;
-  return '';
+  return postUrl(u);
 }
 function safeTarget(t){t=(t||'').trim().toLowerCase();return (t==='_blank'||t==='_self'||t==='_parent'||t==='_top')?t:'';}
 /* 가이드 v8.0 §6-5G. 서명이나 원본 경로를 바꾸지 않고 대체 영상만 가린다. */
@@ -537,12 +540,30 @@ function labelOf(src,i){
   if(/^data:/.test(src))return '샘플 그림 #'+(i+1);
   try{var c=src.split('?')[0].split('#')[0].split('/').filter(Boolean);return decodeURIComponent(c[c.length-1]||src);}catch(e){return src.slice(-36);}
 }
-function viewUrl(u){u=(u||'').trim();return u.indexOf('//')===0?'https:'+u:u;}
+/* 게시용 경로와 서명은 원문 그대로 두고 링크·사진 미리보기만 사이트 기준으로 연다. */
+function viewUrl(u,resolvePath){
+  u=(u||'').trim();
+  if(u.indexOf('//')===0)return 'https:'+u;
+  if(resolvePath&&/^(?:\/|\.\.?\/)/.test(u)){
+    try{
+      var url=new URL(u,'https://arca.live/');
+      return url.origin==='https://arca.live'?url.href:'';
+    }catch(e){return '';}
+  }
+  return u;
+}
 
 /* 높이 맞춤을 위해 추가한 한 겹만 건너뛴다. */
 function mediaRoot(node){
   var p=node.parentElement;
   return p&&p.tagName==='SPAN'&&p.children.length===1&&p.style.display==='inline-flex'&&p.style.aspectRatio?p:node;
+}
+/* mediaBoxStyle이 만든 사진 상자는 열 수·액자·폭을 바꿔도 같은 세 선언을 쓴다. */
+function inGalleryBox(node){
+  var box=mediaRoot(node).parentElement;
+  if(box&&box.tagName==='A')box=box.parentElement;
+  return !!box&&box.tagName==='DIV'&&box.style.textAlign==='center'&&
+    box.style.fontSize==='0px'&&/^0(?:px)?$/.test(box.style.lineHeight);
 }
 /* 재생 조작부와 분리해 둔 영상 링크를 다시 읽을 때 설명에 섞지 않는다. */
 function videoLink(node){
@@ -667,9 +688,13 @@ function readArt(doc){
   doc.querySelectorAll('span[style]').forEach(function(s){
     var style=s.style;
     if(style.display==='inline-block'&&style.fontWeight==='800'&&style.letterSpacing==='0.04em'&&
-       style.maxWidth==='100%'&&style.verticalAlign==='top'&&!s.children.length&&/^\d{2,}$/.test(s.textContent.trim())){
+       style.verticalAlign==='top'&&!s.children.length&&/^\d{2,}$/.test(s.textContent.trim())){
       var numberedPhoto=owner(s);
-      if(numberedPhoto){record(numberedPhoto);s.remove();}
+      /* 번호 장식의 폭만 고친 게시본도 인식한다. 일반 본문의 숫자는 그대로 둔다. */
+      if(numberedPhoto&&(style.maxWidth==='100%'||
+        (style.wordBreak==='break-all'&&style.maxWidth.endsWith('%')&&inGalleryBox(numberedPhoto)))){
+        record(numberedPhoto);s.remove();
+      }
     }else if(style.display==='block'&&style.lineHeight==='1.6'&&s.children.length){
       var chips=Array.from(s.children);
       if(!chips.every(function(c){return c.tagName==='SPAN'&&!c.children.length&&c.style.borderRadius==='999px'&&
@@ -684,7 +709,7 @@ function readArt(doc){
   return info;
 }
 function parse(raw){
-  var out={items:[],emoticons:0,blocked:0,blockedVideo:0,stored:0},text=(raw||'').trim();
+  var out={items:[],emoticons:0,blocked:0,blockedVideo:0,stored:0,boxCount:0},text=(raw||'').trim();
   if(!text)return out;
   var doc=new DOMParser().parseFromString(text,'text/html');
   var gallery=readArt(doc);
@@ -751,6 +776,7 @@ function parse(raw){
         if(!src){out.blocked++;return;}
       }
       var a=n.closest('a')||videoLink(n), href=a?safeHref(a.getAttribute('href')):'';
+      if(inGalleryBox(n))out.boxCount++;
       if(gallery.has(n))out.hasArt=true;
       var art=gallery.get(n)||{};
       out.items.push({id:state.nextId++,type:tag,node:n.cloneNode(true),src:src,hadSource:hadSource,multiSource:multiSource,caption:extractCaption(n),
@@ -782,10 +808,12 @@ function load(){
   /* 지금 만든 HTML은 현재 표시 순서로 대응해야 중복 사진의 빈 칸도 유지된다.
      원문을 다시 읽을 때는 뺀 사진을 포함한 입력 순번으로 복원한다. */
   var prev=new Map();
-  /* 편집기가 공백이나 스타일 표현을 바꿔도 전시 표시와 사진 순서가 남으면 같은 배치다. */
+  /* 편집기가 폭이나 공백을 고친 경우에도 모든 사진 상자와 주소 순서가
+     일치하면 화면 순서로 대응한다. 원문 복원과 이어 붙이기는 구분한다. */
+  var editedGallery=!$('append').checked&&p.boxCount===p.items.length&&raw.trim()!==loadedText.trim();
   var ownOutput=p.items.length===state.items.length&&(
     raw.trim()===$('out').value.trim()||
-    (p.hasArt&&p.items.every(function(it,i){return it.src===state.items[i].src&&it.type===state.items[i].type;}))
+    ((p.hasArt||editedGallery)&&p.items.every(function(it,i){return it.src===state.items[i].src&&it.type===state.items[i].type;}))
   );
   var previous=ownOutput?state.items:state.items.concat(state.removed).sort(function(a,b){return a.id-b.id;});
   previous.forEach(function(it){
@@ -879,7 +907,7 @@ function renderList(){
     }else{
       var im=document.createElement('img');im.referrerPolicy='no-referrer';im.loading='lazy';im.draggable=false;im.alt='사진 '+(i+1);
       im.onerror=function(){th.innerHTML='<div class="nf">#'+(i+1)+'<br>안 보임</div>';};
-      im.src=viewUrl(it.src);th.appendChild(im);
+      im.src=viewUrl(it.src,true);th.appendChild(im);
     }
     var f=el('div','fields');
     var inp=document.createElement('textarea');inp.rows=1;inp.value=it.caption||'';inp.placeholder='사진 '+(i+1)+' 캡션 (선택)';
@@ -1402,6 +1430,9 @@ function preview(html){
   var prevDet=cv.querySelector('details'), wasOpen=prevDet?prevDet.open:false;
   var t=document.createElement('template');t.innerHTML=html;
   var newDet=t.content.querySelector('details');if(newDet&&wasOpen)newDet.open=true;
+  t.content.querySelectorAll('a[href]').forEach(function(a){
+    a.setAttribute('href',viewUrl(a.getAttribute('href'),true));
+  });
   /* 결과 속 그림 순서 = 사진 목록 순서: 끌기용 번호·오류 대체 처리 */
   [].forEach.call(t.content.querySelectorAll('img,video'),function(m,i){
     var idx=i+1;
@@ -1434,7 +1465,7 @@ function preview(html){
       if(badge)badge.remove();
       m.replaceWith(ph);
     });
-    if(m.getAttribute('src'))m.setAttribute('src',viewUrl(m.getAttribute('src')));
+    if(m.getAttribute('src'))m.setAttribute('src',viewUrl(m.getAttribute('src'),isImage));
     if(isImage){
       m.setAttribute('referrerpolicy','no-referrer');
       m.removeAttribute('loading');
