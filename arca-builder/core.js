@@ -234,7 +234,7 @@
     }catch(_){return '';}
   }
   function backgroundPhoto(el){
-    if(el.localName!=='div')return '';
+    if(!['div','span','summary'].includes(el.localName))return '';
     // CSSOM expands background shorthand. Allow one URL, never a list or a nested function.
     const match=/^url\((["'])([^"']+)\1\)$/i.exec(el.style.backgroundImage);
     return match?arcaPhoto(match[2]):'';
@@ -251,7 +251,18 @@
     return Math.max(860,2*parseFloat(parent.style.width));
   }
   function checkPhotoLayout(el,rec,add){
-    if(el.closest('table')||tableLayout(el))add(rec,'warn','사진 배경은 표나 display:table 대신 일반 div에 넣어야 모바일에서 잘리지 않아요.');
+    if(el.closest('table')||tableLayout(el))add(rec,'warn','표나 display:table 안의 배경 사진은 모바일에서 잘릴 수 있어요. 표 밖에서 배치하고 폭을 확인하세요.');
+    // CSS16 uses inline icons, ratio boxes and a separate title strip, not a cover overlay.
+    if(el.localName==='span'){
+      if(!['block','inline-block'].includes(el.style.display))
+        add(rec,'warn','배경 아이콘은 span을 inline-block이나 block으로 두고 너비와 높이 또는 비율 여백을 확인하세요.');
+      return;
+    }
+    if(el.localName==='summary'){
+      if(el.parentElement?.localName!=='details'||!el.textContent.trim())
+        add(rec,'warn','배경 그림이 없어도 여닫을 수 있게 details 안의 summary에 제목 글자를 남기세요.');
+      return;
+    }
     const layers=[...el.children].filter(child=>/^(?:linear|radial)-gradient\(/.test(child.style.backgroundImage));
     if([...el.childNodes].some(node=>node.textContent.trim()&&!layers.includes(node)))
       add(rec,'warn','사진 위 글자는 안쪽에 그라데이션을 넣고 그 안에 배치하세요.');
@@ -261,6 +272,36 @@
     if(layers.some(layer=>corners(layer)!==corners(el))||
        (outerPaint&&outer.children.length===1&&corners(outer)!==corners(el)))
       add(rec,'warn','사진과 안쪽 그라데이션, 바깥 배경의 둥근 모서리 값을 맞춰 주세요.');
+  }
+  function isFloatLayer(el){
+    const st=el?.style;
+    return st?.cssFloat==='left'&&st.width==='100%'&&st.marginRight==='-100%';
+  }
+  function checkFloat(el,rec,add){
+    if(el.style.cssFloat==='none'||el.closest('summary'))return;
+    if(isFloatLayer(el)){
+      // Report a two-state pair once, on its first layer.
+      const next=el.nextElementSibling,prev=el.previousElementSibling;
+      if(next?.localName==='details'&&isFloatLayer(next.querySelector(':scope > summary + *'))){
+        add(rec,'warn','float로 두 화면을 겹칠 때는 글자 크기를 키운 뒤에도 제목을 눌러 두 상태를 오갈 수 있는지 확인하세요.');
+        return;
+      }
+      if(prev?.localName==='summary'&&el.parentElement.localName==='details'&&isFloatLayer(el.parentElement.previousElementSibling))return;
+      const fold=prev?.previousElementSibling;
+      if(fold?.localName==='details'&&parseFloat(fold.querySelector(':scope > summary + *')?.style.marginBottom)<0){
+        add(rec,'warn','큰 음수 여백과 float로 숨긴 장식은 요소 순서나 글 길이에 따라 위치가 달라질 수 있어요. 펼친 뒤와 닫은 뒤를 확인하세요.');
+        return;
+      }
+    }
+    add(rec,'warn','접기 제목 밖의 float 배치는 모바일에서 줄바꿈과 겹침을 확인하세요.');
+  }
+  function checkSummaryOverlap(el,rec,add){
+    if(el.parentElement?.localName!=='details'||el.previousElementSibling?.localName!=='summary')return;
+    // Compare explicit lengths only. Percentage margins and heights have different bases.
+    const height=el.previousElementSibling.style.height,margin=el.style.marginTop;
+    const size=/^([\d.]+)([a-z]+)$/i.exec(height),overlap=/^-([\d.]+)([a-z]+)$/i.exec(margin);
+    if(size&&overlap&&size[2]===overlap[2]&&Number(size[1])>0&&Number(overlap[1])>=Number(size[1]))
+      add(rec,'warn','겹친 표시가 접기 제목의 터치를 가릴 수 있어요. 닫기 글자를 겹치지 않는 곳에 두고 표시와 제목을 각각 눌러 보세요.');
   }
   function expiryInfo(value,now=Date.now()){
     try{const raw=new URL(normalizeUrl(value)).searchParams.get('expires');if(!raw||!/^\d+$/.test(raw))return null;const at=Number(raw)*1000;if(!Number.isFinite(at)||at>8640000000000000)return null;return {at,expired:at<=now};}catch(_){return null;}
@@ -625,7 +666,7 @@
           const src=backgroundPhoto(el);
           if(src)photos.push({el,rec,src});
           else{
-            add(rec,'error','배경 사진을 제외했어요. div에 같은 글의 ac.arca.live 이미지 주소 한 개를 expires와 key까지 넣어주세요.');
+            add(rec,'error','배경 사진을 제외했어요. div, span, summary에 같은 글의 ac.arca.live 주소를 expires와 key까지 넣어주세요. 배경에는 url() 하나만 사용하세요.');
             style.removeProperty(prop);
           }
           continue;
@@ -644,7 +685,8 @@
         if(tag==='a'&&!/^text-decoration(?:-(?:line|style|color|thickness))?$/.test(prop)){add(rec,'warn',`링크의 ${prop} 스타일을 제외해요. 모양은 링크 안쪽 span에 넣으세요.`);style.removeProperty(prop);continue;}
         if(/var\s*\(/i.test(value))add(rec,'warn',`${prop}의 var()는 변수 선언이 사라지면 대체값을 쓰거나 무효가 돼요.`);
         else if(/calc\s*\(|clamp\s*\(/i.test(value))add(rec,'warn',`${prop}의 함수 값은 실제 게시 환경에서 확인이 필요해요.`);
-        if(prop==='float'&&!el.closest('summary'))add(rec,'warn','float 배치는 summary 밖에서 보장되지 않아요.');
+        if(prop==='float')checkFloat(el,rec,add);
+        if(prop==='margin-top'&&value.startsWith('-'))checkSummaryOverlap(el,rec,add);
         if(tag==='td'&&prop==='min-height')add(rec,'warn','빈 이미지 셀은 min-height보다 height를 사용하세요.');
       }
       if(tag==='blockquote'&&el.hasAttribute('style')){add(rec,'warn','blockquote 스타일은 안쪽 div로 옮겨주세요. 게시용 출력에서 제외해요.');el.removeAttribute('style');}
@@ -665,7 +707,7 @@
       const matches=hiddenPhotos.get(src);
       if(!matches){
         el.style.removeProperty('background-image');
-        add(rec,'error','배경 사진을 제외했어요. 같은 주소의 img를 width:0px;height:0px로 남기거나 ‘사진 배경’ 블록을 사용하세요.');
+        add(rec,'error','배경 사진을 제외했어요. 같은 글에서 복사한 img의 src 전체를 배경 주소와 일치시키고 img에 width:0px;height:0px를 남겨주세요.');
         continue;
       }
       for(const match of matches)photoIds.add(match.id);
