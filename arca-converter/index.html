@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f2efe8">
-<title>아카라이브 변환기 · 가이드 v8.2 · Log Studio</title>
+<title>아카라이브 변환기 · 가이드 v8.3 · Log Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%238888CC'/%3E%3Cpath d='M11 11h8v8h-8zm10 0h8v8h-8zM11 22h18v7H11z' fill='white'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -293,7 +293,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 </header>
 
 <div class="wrap">
-<p class="lead">가이드 v8.2 · 아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
+<p class="lead">가이드 v8.3 · 아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
 <div class="target-row">
 <label for="productionTarget">제작 대상</label>
 <select id="productionTarget" aria-describedby="targetHint"><option value="shared" selected>PC 웹 + 공식 앱 공용</option><option value="pc">PC 웹 전용</option></select>
@@ -356,7 +356,10 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 <div><span class="t" id="multiTitle">한 줄에 몇 장</span><div class="quick" id="multiButtons" role="group" aria-labelledby="multiTitle"></div></div>
 <div><label class="t" id="perrowLabel" for="perrow">직접 입력</label><input type="number" aria-labelledby="multiTitle perrowLabel" id="perrow" value="2" min="2" max="6"></div>
 </div>
-<p class="hint" data-for="flex" style="margin-bottom:12px">본문이 좁으면 사진 한 칸이 124px보다 작아지기 전에 다음 줄로 넘겨요. 한 칸도 들어가지 않으면 본문 폭에 맞춰요.</p>
+<div data-for="flex">
+<label class="opt" id="flexChoice"><input type="checkbox" id="flexThree" aria-describedby="wrapHint"> 3열 ↔ 1열 전환 · 기준 480px</label>
+<p class="hint" id="wrapHint" style="margin-bottom:12px"></p>
+</div>
 <p class="hint" data-for="grid" style="margin-bottom:12px">열 수를 유지하면서 칸이 좁아지면 간격을 먼저 줄여요. 글자 한 자도 들어가기 어려우면 캡션도 줄여요.</p>
 <div data-for="grid flex">
 <div class="quick-row">
@@ -754,6 +757,10 @@ function parse(raw){
     return el.style&&/\burl\(\s*["']?[^"'\s)]/i.test(el.style.backgroundImage)&&
       !el.closest('head,script,style,noscript,textarea,pre,code');
   });
+  out.hasBorderPhoto=Array.prototype.some.call(doc.querySelectorAll('[style]'),function(el){
+    return el.style&&/\burl\(\s*["']?[^"'\s)]/i.test(el.style.borderImageSource)&&
+      !el.closest('head,script,style,noscript,textarea,pre,code');
+  });
   out.hasFold=Array.prototype.some.call(doc.querySelectorAll('details,summary'),function(el){
     return !el.closest('head,script,style,noscript,textarea,pre,code');
   });
@@ -832,10 +839,13 @@ function parse(raw){
 
 /* 이어 붙이기로 전환할 때 이미 처리한 원문은 새 입력과 분리한다. */
 var loadedText='', savedSource='';
-function omittedStructure(hasBackground,hasFold){
-  if(hasBackground)return hasFold?'배경 이미지와 접기 구조':'배경 이미지';
+function omittedStructure(hasBackground,hasFold,hasBorderPhoto){
+  var media=[hasBackground&&'배경 이미지',hasBorderPhoto&&'그림 테두리'].filter(Boolean).join('·');
+  if(media)return hasFold?media+'와 접기 구조':media;
   return hasFold?'접기 구조':'';
 }
+function internalLink(it){return !!(it.link&&/^#.+/.test(it.link.href));}
+function threeSwitch(){return mode()==='flex'&&num('cols',3,1,6)===3&&$('flexThree').checked;}
 function load(){
   clearTimeout(srcT);
   var raw=$('src').value, c=$('count'), p=parse(raw);
@@ -845,13 +855,14 @@ function load(){
     c.className='msg';return;
   }
   var notices=[];
-  var omitted=omittedStructure(p.hasBackground,p.hasFold);
+  var omitted=omittedStructure(p.hasBackground,p.hasFold,p.hasBorderPhoto);
   if(omitted){
     notices.push(p.items.length?'일반 사진과 영상만 가져와요.':'배치할 일반 사진이나 영상이 없어요.');
     notices.push(omitted+'는 유지되지 않아요.');
     if(p.hasFold&&p.items.length)notices.push('접힌 사진이 밖으로 나올 수 있어요.');
     notices.push('변환 결과로 원문 전체를 덮어쓰지 마세요.');
   }
+  if(p.items.some(internalLink))notices.push('같은 글의 링크는 남지만 목적지 id는 옮겨지지 않아요.');
   if(p.blockedVideo)notices.push('차단 주소 /blocked.mp4 '+p.blockedVideo+'개를 건너뛰었어요. 정상 영상 주소가 있는지 확인하세요.');
   if(p.stored)notices.push('0×0 보관용 이미지 '+p.stored+'장은 제외했어요. 사진으로 배치하려면 주소만 넣어 주세요.');
   if(p.blocked)notices.push('허용되지 않는 주소 '+p.blocked+'개를 제외했어요.');
@@ -881,12 +892,13 @@ function load(){
   p.items.forEach(function(it){
     it.hasFold=!!p.hasFold;
     it.hasBackground=!!p.hasBackground;
+    it.hasBorderPhoto=!!p.hasBorderPhoto;
     it.hasStored=p.stored>0;
     var arr=prev.get(it.src), saved=arr&&arr.length?arr.shift():undefined;
     if(!saved)return;
     /* 주소만 같아도 다른 접기나 배경에서 읽은 설명이 섞일 수 있다.
        같은 입력을 다시 읽을 때만 해당 문맥의 수동 편집을 복원한다. */
-    if(!sameInput&&(it.hasFold||it.hasBackground||it.hasStored||saved.hasFold||saved.hasBackground||saved.hasStored))return;
+    if(!sameInput&&(it.hasBorderPhoto||saved.hasBorderPhoto||it.hasFold||it.hasBackground||it.hasStored||saved.hasFold||saved.hasBackground||saved.hasStored))return;
     if(!it.caption)it.caption=saved.caption||'';
     if(!$('append').checked){
       if(!it.section)it.section=saved.section||'';
@@ -1392,6 +1404,8 @@ function build(){
     var alignment=$('lastRow').value==='center'?'center':'flex-start';
     var row='display:inline-flex;flex-wrap:wrap;width:100%;box-sizing:border-box;vertical-align:top;align-items:flex-start;justify-content:'+alignment+';gap:'+gap+'px;';
     var basis=count===1?'100%':'max(124px,calc((100% - '+gap*(count-1)+'px) / '+count+'))';
+    // §8-1E adapted for any photo count. Reserve the width of missing last-row cells.
+    if(threeSwitch())basis='max(calc((100% - '+(gap*2)+'px) / 3),calc((480px - 100%) * 999))';
     var style='box-sizing:border-box;min-width:0;max-width:100%;flex:0 1 '+basis+';';
     return '<div style="'+box+'"><div style="'+row+'">\n'+items.slice(first,end).map(function(it,i){
       return '<div style="'+style+'">'+content(first+i)+'</div>';
@@ -1443,7 +1457,7 @@ function build(){
   $('btnClearCaps').disabled=!items.some(function(x){return !!(x.caption||'').trim();});
   if(!html){$('outInfo').textContent='';}
   else if(m==='flex'){
-    $('outInfo').textContent=items.length+'장 (최대 '+num('cols',3,1,6)+'열) · '+html.length.toLocaleString()+'자';
+    $('outInfo').textContent=items.length+'장 ('+(threeSwitch()?'3열 ↔ 1열':'최대 '+num('cols',3,1,6)+'열')+') · '+html.length.toLocaleString()+'자';
   }else if(m==='grid'){
     var Cinfo=num('cols',3,1,6), Rinfo=rowCount;
     $('outInfo').textContent=items.length+'장 ('+Cinfo+'열×'+Rinfo+'행) · '+html.length.toLocaleString()+'자';
@@ -1673,18 +1687,21 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
     lines.push('그림 '+imgs.length+'장'+(vids?' (영상 '+vids+'개 포함)':'')+(state.emoticons?' · 아카콘 '+state.emoticons+'개 제외':''));
     var lostFold=imgs.some(function(it){return it.hasFold;});
     var lostBackground=imgs.some(function(it){return it.hasBackground;});
-    var lost=omittedStructure(lostBackground,lostFold);
+    var lostBorder=imgs.some(function(it){return it.hasBorderPhoto;});
+    var lost=omittedStructure(lostBackground,lostFold,lostBorder);
     if(lost){
       lines.push('<span class="warn">⚠ 원문의 '+lost+'는 보존되지 않아요. 원문 전체를 덮어쓰지 말고 사진 목록과 캡션을 확인하세요.</span>');
     }
     if(imgs.some(function(it){return it.hasStored;}))
       lines.push('0×0 보관용 이미지는 결과에서 제외했어요. 원래 글에서 해당 태그를 유지하세요.');
     if(vids){
+      if($('useDetails').checked)lines.push('접기를 닫아도 영상이 계속 재생될 수 있어요. 닫기 전에 일시정지하도록 접기 밖에서 안내하세요.');
       lines.push('같은 글에 올린 영상을 사용하세요. 외부 영상은 차단될 수 있어요. 재생 버튼을 누르고 소리가 필요하면 음소거를 해제하세요.');
       lines.push('저장 후 자동 재생이 풀리거나 반복·음소거가 다시 켜질 수 있어요.'+(shared?' 앱에서는 전체 화면 전환이 안 될 수 있으니 본문 크기로도 확인하세요.':''));
       if(imgs.some(function(it){return it.type==='video'&&it.node.getAttribute('poster');}))
         lines.push('포스터 대신 첫 프레임이 보일 수 있어요. 꼭 보여야 하는 그림은 영상 밖에도 넣으세요.');
     }
+    if(imgs.some(internalLink))lines.push('<span class="warn">⚠ 같은 글 안의 링크는 목적지 id가 빠져 이동하지 못할 수 있어요. 원문과 대조하고 저장 후 링크를 확인하세요.</span>');
     var noLabel=imgs.filter(function(it){return it.type==='img'&&it.link&&!zw(it.caption||'').trim();}).length;
     if(noLabel)lines.push('<span class="warn">⚠ 사진 링크 '+noLabel+'개에 목적지 설명이 없어요. 사진 목록에 글자를 적으면 사진과 함께 연결돼요.</span>');
   }
@@ -1705,7 +1722,11 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
   var inCell=m==='slot'?0:imgs.filter(function(x){return x.inCell;}).length;
   if(inCell)lines.push('원본에서 표 칸 안에 있던 그림 '+inCell+'장은 표 밖으로 꺼내 다시 배치돼요.');
   if(m==='flex'&&imgs.length){
-    lines.push('반응형 격자는 본문 폭에 따라 열 수가 달라져요. 넓은 화면에서도 한 줄에 한 장씩 나오면 ‘여러 장씩’을 사용해 주세요.');
+    if(threeSwitch()){
+      lines.push('사진 묶음의 안쪽 폭이 480px 이상이면 한 줄에 최대 세 장, 좁으면 한 장씩 놓아요. 경계 바로 아래의 소수 폭에서는 두 장이나 세 장도 놓일 수 있어요.');
+    }else{
+      lines.push('반응형 격자는 본문 폭에 따라 열 수가 달라져요. 넓은 화면에서도 한 줄에 한 장씩 나오면 ‘여러 장씩’을 사용해 주세요.');
+    }
   }
   if(grid&&imgs.length){
     var mobile=grid.estimate(bodyWidth),gapPx=Number(mobile.space.toFixed(1));
@@ -1747,7 +1768,7 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
 /* ───────── 설정 저장·복원 ───────── */
 var OPT_KEY='arca_conv_opts_v3', OLD_OPT_KEY='arca_conv_opts_v2';
 var ART_OPTIONS=['Numbers','Sections','Backdrop','Tags'];
-var OPT_IDS=['productionTarget','perrow','cols','widthPct','maxPx','cellGap','lastRow','gridFit','slots','sloth','radius','maxw','gap','capPos','capSize','capAlign','capColor','capCustom','capBold','capFont','frame','frameFont','tone','useAlt','zwjFix','pad','useDetails','sum','append'];
+var OPT_IDS=['productionTarget','perrow','cols','widthPct','maxPx','cellGap','lastRow','flexThree','gridFit','slots','sloth','radius','maxw','gap','capPos','capSize','capAlign','capColor','capCustom','capBold','capFont','frame','frameFont','tone','useAlt','zwjFix','pad','useDetails','sum','append'];
 ART_OPTIONS.forEach(function(k){OPT_IDS.push('show'+k,k.toLowerCase()+'Color');});
 var DEFAULTS={};
 OPT_IDS.forEach(function(id){var e=$(id);DEFAULTS[id]=e.type==='checkbox'?e.checked:e.value;});
@@ -1908,6 +1929,11 @@ function sync(){
   $('colTitle').textContent=mode()==='flex'?'한 줄 최대 사진 수':'열 (한 줄 사진 수)';
   var m=mode(), hasFr=$('frame').value!=='none';
   [].forEach.call(document.querySelectorAll('#pgImg [data-for]'),function(e){e.hidden=e.getAttribute('data-for').split(' ').indexOf(m)<0;});
+  var three=num('cols',3,1,6)===3;
+  $('flexChoice').hidden=!three;
+  $('wrapHint').textContent=threeSwitch()
+    ?'창 안에서 사진 묶음이 480px보다 좁아지면 한 장씩 쌓아요. 마지막 줄은 선택한 정렬을 유지해요.'
+    :'사진 한 칸이 124px보다 작아지기 전에 줄을 바꿔요. 한 칸도 들어가지 않으면 본문 폭에 맞춰요.'+(three?'':' 3열을 고르면 1열 전환 옵션이 나타나요.');
   syncArt(m,hasFr);
   $('capCustomWrap').hidden=$('capColor').value!=='custom';
   $('tone').disabled=$('frameFont').disabled=!hasFr;

@@ -1,4 +1,4 @@
-/* v8.2 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
+/* v8.3 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
    The stylesheet below belongs exclusively to the builder's preview frame. */
 (() => {
   'use strict';
@@ -92,7 +92,10 @@
         if(!small&&!large||small&&large){
           warn('창 너비별 문구는 좁은 창과 넓은 창용 span을 순서대로 나란히 두세요.');
           discard('d-block','d-none','d-md-block','d-md-none');
-        }else if(small)discard('d-none','d-md-block');
+        }else if(small){
+          if(shared)compat('창 너비별 문구가 공식 앱의 라이트·다크에서 둘 다 보였어요. 공용 글은 안내를 한 번만 쓰세요. 같은 내용을 재배치하려면 3열 ↔ 1열 카드를 사용하세요.');
+          discard('d-none','d-md-block');
+        }
         else discard('d-block','d-md-none');
       }
       if(!has('d-flex'))discard('flex-column','flex-md-row');

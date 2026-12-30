@@ -338,6 +338,18 @@
     const door=/^url\((["'])([^"']+)\1\),\s*linear-gradient\((rgb\(\d{1,3},\s*\d{1,3},\s*\d{1,3}\)),\s*\3\)$/i.exec(image);
     return door?arcaPhoto(door[2]):'';
   }
+  // CSS21 E2/E3. Check inline longhands. An explicit initial outset also means zero.
+  function borderPhoto(el){
+    const s=el.style;
+    if(el.localName!=='div'||s.boxSizing!=='border-box'||s.width!=='100%'||
+       s.borderStyle!=='solid'||s.borderWidth!=='30px 26px'||
+       !['transparent','rgba(0, 0, 0, 0)'].includes(s.borderColor)||
+       s.borderImageSlice!=='60 52 fill'||s.borderImageWidth!=='30px 26px'||
+       s.borderImageRepeat!=='stretch'||!['','0','0px','initial'].includes(s.borderImageOutset)||
+       /(?:url|image-set)\s*\(/i.test(s.backgroundImage))return '';
+    const match=/^url\((["'])([^"']+)\1\)$/i.exec(s.borderImageSource);
+    return match?arcaPhoto(match[2]):'';
+  }
   function tableLayout(el){
     for(let p=el;p;p=p.parentElement)if(/^(inline-)?table$/.test(p.style.display))return true;
     return false;
@@ -683,10 +695,45 @@
     }
     compat(rec,'접기 안의 WebP가 1회형이면 중간에 닫고 다시 열 때 END가 보일 수 있어요. 일시 정지나 재시작을 보장하지 않아요.');
   }
+  // CSS19 G1/G2 only. Normalize using this browser, not a broad function allowlist.
+  const staticWheels=new Set([
+    'conic-gradient(#00B7D3 0 16.66%,#F54480 16.66% 33.33%,#FFCF30 33.33% 50%,#17222B 50% 66.66%,#FFF9E9 66.66% 83.33%,#1E7185 83.33%)',
+    'conic-gradient(transparent 0deg 230deg,rgba(0,183,211,0.2) 230deg,#00b7d3 360deg)'
+  ].map(input=>{
+    const probe=document.createElement('span').style;
+    probe.backgroundImage=input;
+    return probe.backgroundImage;
+  }).filter(Boolean));
+  function staticWheel(el,value){
+    const s=el.style;
+    return el.localName==='span'&&!el.classList.length&&!el.childElementCount&&el.textContent==='\u00a0'&&
+      s.display==='inline-block'&&s.boxSizing==='border-box'&&s.width==='62px'&&s.height==='62px'&&
+      s.borderRadius==='50%'&&staticWheels.has(value);
+  }
+  // CSS20/21 C1. CSSOM alone collapses the original declaration order.
+  function mixedFlex(el){
+    const raw=el.getAttribute('style')||'';
+    if(!/flex-basis/i.test(raw)||!/(?:max|calc|clamp)\s*\(/i.test(raw))return false;
+    const probe=document.createElement('span').style;
+    let fixed=false,mixed=false,important=false;
+    mapDeclarations(raw,(name,part)=>{
+      if(name!=='flex'&&name!=='flex-basis')return;
+      probe.cssText=part;
+      const value=probe.flexBasis,priority=!!probe.getPropertyPriority('flex-basis');
+      if(!value||important&&!priority)return;
+      important=priority;
+      if(name==='flex'){
+        fixed=/^[\d.]+px$/i.test(value);
+        mixed=false;
+      }else mixed=fixed&&/^(?:max|calc|clamp)\(/i.test(value);
+    });
+    return mixed;
+  }
   function analyze(model,target='shared') {
     const shared=target!=='pc';
     const issues = [];
     let videoNotice=false;
+    const warnedRows=new WeakSet(),warnedFolds=new WeakSet();
     const photos=[],covers=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
     const add = (r,level,message,kind) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0),...(kind?{kind}:{})});
     const compat=(r,message)=>add(r,'warn',message,'compat');
@@ -733,6 +780,11 @@
       if(tag==='video'||tag==='iframe'){
         const src=mediaUrl(el.getAttribute('src'));
         if(tag==='video'){
+          const fold=el.closest('details');
+          if(fold&&!warnedFolds.has(fold)){
+            warnedFolds.add(fold);
+            compat(rec,'접기를 닫아도 영상이 계속 재생될 수 있어요. 닫기 전에 일시정지하도록 접기 밖에서 안내하세요.');
+          }
           if(!el.hasAttribute('controls'))add(rec,'warn','영상에 controls가 없어요. 게시 후 수동으로 재생할 수 있도록 재생 조작부를 켜세요.');
           if(el.hasAttribute('autoplay'))add(rec,'warn','자동 재생은 보장되지 않아요. 재생 버튼으로 시작할 수 있게 안내하세요.');
           if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙어 반복 재생될 수 있어요.');
@@ -758,6 +810,10 @@
       el.removeAttribute('data-arca-photo-box');
       el.removeAttribute('data-arca-note');
       el.removeAttribute('data-arca-pair');
+      if(shared&&el.parentElement&&!warnedRows.has(el.parentElement)&&mixedFlex(rec.el)){
+        warnedRows.add(el.parentElement);
+        compat(rec,'고정 flex 뒤에 계산한 flex-basis를 쓰면 앱에서 열 수가 달라진 사례가 있어요. 계산식을 flex 한 줄에 넣거나 세 속성을 각각 지정하세요.');
+      }
       const authoredWrap=prepareLayout(el,rec,add);
       if(authoredWrap||(el.style.flexDirection&&el.style.flexWrap)||(el.style.alignContent&&el.style.justifyContent))layoutTargets.push(el);
       checkPersistence(el,tag,rec,add);
@@ -814,6 +870,7 @@
       if(attrs.some(a=>token.test(a.value))||(!el.closest('pre,code')&&token.test(ownText)))add(rec,'warn','치환되지 않은 디자인 토큰이 있어요.');
       if(tag==='a'){
         const href=(el.getAttribute('href')||'').trim();
+        if(/^#.+/.test(href))compat(rec,'같은 글의 이동 링크는 저장할 때 목적지 id가 사라질 수 있어요. 제목만으로도 내용을 찾을 수 있게 하세요.');
         if(!el.textContent.trim())add(rec,'warn','링크 안에 목적지를 알리는 글자를 넣으세요. 사진의 alt만으로는 저장 후 설명이 남지 않을 수 있어요.');
         if(el.querySelector('details,summary,a,video[controls]'))add(rec,'warn','카드 안의 다른 링크나 조작부를 링크 밖으로 옮기세요.');
         if(el.querySelector('img')&&el.parentElement?.style.padding&&!el.querySelector(':scope > div'))add(rec,'warn','카드 전체를 누르려면 안쪽 여백을 링크 안의 div에 주세요.');
@@ -841,6 +898,8 @@
               add(rec,'error','R-C 배경 사진을 제외했어요. 그라데이션이 앞에 있으면 PC 강력 새로고침(Shift+F5) 후 사진이 사라진 사례가 있어요. 사진은 바깥에, 색은 안쪽에 두세요.','cover');
               covers.push({rec,cover,issue:issues[issues.length-1]});
             }
+            else if(layers(value).filter(layer=>/^url\(/i.test(layer)).length>1)
+              add(rec,'error','여러 배경 사진을 제외했어요. 나중에 첫 배경 뒤의 사진이 사라진 사례가 있어요. 요소마다 사진을 한 장씩 두고 색은 안쪽에 넣으세요.');
             else
               add(rec,'error','배경 사진을 제외했어요. div, span, summary에 같은 글의 ac.arca.live 주소를 expires와 key까지 넣어주세요. 배경에는 url() 하나만 사용하세요. 세로 문은 첫 summary의 사진 뒤에만 동일한 불투명 RGB 두 색의 선형 그라데이션을 둘 수 있어요.');
             style.removeProperty(prop);
@@ -852,6 +911,19 @@
         if(/^(-webkit-border-horizontal-spacing|-webkit-border-vertical-spacing)$/.test(prop)&&!new RegExp('(?:^|;)\\s*'+prop+'\\s*:','i').test(rec.el.getAttribute('style')||''))continue;
         const layout=BLOCK_PROP.test(prop)||(prop==='display'&&/^(flex|grid|inline-grid)$/i.test(value.trim()));
         const conic=/(?:^|[^\w-])conic-gradient\s*\(/i.test(value);
+        if(prop==='background-image'&&conic&&staticWheel(el,value)){
+          compat(rec,'19차에서 확인한 정지 무늬예요. 원형 무늬와 회전은 별개이므로 의미를 글자로도 표시하세요.');
+          continue;
+        }
+        if(prop==='border-image-source'&&/(?:url|image-set)\s*\(/i.test(value)){
+          const src=borderPhoto(el);
+          if(src)photos.push({el,rec,src,border:true});
+          else{
+            add(rec,'error','그림 테두리를 제외했어요. 가이드 C-8의 E2·E3 div 형식과 같은 글의 첨부 주소를 사용하세요. 사진 배경은 다른 요소에 두세요.');
+            style.removeProperty(prop);
+          }
+          continue;
+        }
         const keepWrap=prop==='overflow-wrap'&&authoredWrap&&/^(?:normal|break-word)$/i.test(value.trim());
         if((layout&&!keepWrap&&!layoutRule(el,prop))||/url\s*\(/i.test(value)||conic){
           add(rec,'error',`${prop}: ${value} — 게시용 출력에서 제외돼요.`);style.removeProperty(prop);continue;
@@ -887,19 +959,28 @@
         if(plan.updated)issue.message+=' 분리할 때 같은 파일의 0×0 보관용 src로 주소도 맞춰요.';
       }
     }
-    for(const {el,rec,src} of photos){
+    for(const {el,rec,src,border} of photos){
       const matches=hiddenPhotos.get(src);
       if(!matches){
+        if(border){
+          el.style.removeProperty('border-image-source');
+          add(rec,'error','그림 테두리를 제외했어요. 같은 글의 0×0 보관용 img를 남기고 src 전체를 테두리 주소와 일치시키세요.');
+          continue;
+        }
         el.style.removeProperty('background-image');
         add(rec,'error','배경 사진을 제외했어요. 같은 글에서 복사한 img의 src 전체를 배경 주소와 일치시키고 img에 width:0px;height:0px를 남겨주세요.');
         continue;
       }
       for(const match of matches)photoIds.add(match.id);
+      if(border){
+        compat(rec,'21차 E2·E3 조건에 맞는 그림 테두리예요. 같은 글의 원본인지 확인하고 게시 후 네 모서리와 중앙 글자를 따로 확인하세요.');
+        continue;
+      }
       checkPhotoLayout(el,rec,add,shared);
       checkPhotoEffects(el,rec,src,compat,shared);
     }
     for(const records of hiddenPhotos.values())for(const rec of records){
-      if(!photoIds.has(rec.id))add(rec,'warn','배경과 연결되지 않은 숨김 이미지예요. 주소와 크기를 확인하세요.');
+      if(!photoIds.has(rec.id))add(rec,'warn','배경이나 그림 테두리에 연결되지 않은 숨김 이미지예요. 주소와 크기를 확인하세요.');
     }
     for(const el of layoutTargets)restoreLayoutSpelling(el);
     const body=clean.body;
@@ -957,6 +1038,8 @@
       }
       const photo=backgroundPhoto(el);
       if(photo)el.style.setProperty('background-image',el.style.backgroundImage.replace(/^url\((["'])[^"']+\1\)/i,()=>'url("'+photo+'")'),el.style.getPropertyPriority('background-image'));
+      const border=borderPhoto(el);
+      if(border)el.style.setProperty('border-image-source','url("'+border+'")',el.style.getPropertyPriority('border-image-source'));
       if(el.localName==='img'){const rec=model.byId.get(el.getAttribute(model.attr));const data=localImage(rec?.el?.getAttribute('src')||'');if(typeof data==='string'&&/^data:image\/(png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/.test(data))el.setAttribute('src',data);}
       el.removeAttribute('data-arca-publish');
       el.removeAttribute('autofocus');el.removeAttribute('contenteditable');el.removeAttribute('draggable');

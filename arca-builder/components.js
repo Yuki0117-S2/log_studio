@@ -9,9 +9,9 @@
   const specs=[
     ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악'],['design','video','▷','동영상'],
     ['structure','hero','Aa','대문'],['structure','photoBackground','▧','사진 배경'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
-    ['structure','responsiveCards','▥','반응형 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
+    ['structure','responsiveCards','▥','반응형 카드'],['structure','threeCards','Ⅲ','3열 ↔ 1열 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
     ['structure','webpCover','▧','움직이는 WebP 표지'],['structure','linkCard','↗','카드 전체 링크'],
-    ['site','copyNote','¶','복사용 노트'],['site','optionNote','☑','옵션 조립 노트'],['site','widthNote','↔','창 너비별 노트'],
+    ['site','copyNote','¶','복사용 노트'],['site','optionNote','☑','옵션 조립 노트'],['site','firstMessage','✎','퍼메 선택기'],['site','widthNote','↔','창 너비별 노트 · PC'],
     ['site','scrollNote','↕','고정 제목 스크롤'],['site','progressBar','▰','진행 막대'],['site','hoverHint','◌','흐림 효과'],['site','anchorScene','⊹','자유 배치'],
     ['text','highlighter','▰','여러 줄 형광펜'],
     ['text','heading','H','제목'],['text','paragraph','¶','본문'],['text','textFragment','Aa','글자 조각 · 부분 강조'],['text','quote','“','인용'],['text','list','≡','목록'],
@@ -46,13 +46,17 @@
     }[type];
   }
   // Keep the wrapping row separate from fixed two-column tables.
-  function cardRow(p,fold){
+  function cardRow(p,fold,three=false){
     const row=`display:inline-flex;flex-wrap:wrap;align-items:${fold?'flex-start':'stretch'};gap:12px;width:100%;box-sizing:border-box;vertical-align:top;margin:14px 0;line-height:1.65;${font}`;
     const cards=[p.accent,p.second,p.accent].map((accent,i)=>{
       const style=`flex:1 1 190px;min-width:0;max-width:100%;box-sizing:border-box;border:1px solid ${p.border};border-top:4px solid ${accent};border-radius:12px;`;
+      // §8-1E. Keep the visual border and padding inside the measured flex item.
+      const column='box-sizing:border-box;min-width:0;max-width:100%;flex:1 1 max(0px,calc((480px - 100%) * 999));';
       const label=['첫 번째','두 번째','세 번째'][i];
       if(fold)return `<details style="${style}${tint}"><summary style="padding:14px 16px;font-weight:700;">${label} 선택지</summary><p style="margin:0;padding:0 16px 16px;">펼쳤을 때 보일 내용을 적으세요.</p></details>`;
-      return `<div style="${style}padding:16px;background:linear-gradient(135deg,${p.surface},${p.soft});"><h3 style="margin:0 0 6px;font-size:17px;${ink(p.ink)}">${label} 카드</h3><p style="margin:0;font-size:15px;${ink(p.ink)}">소개할 내용을 적으세요.</p></div>`;
+      const frame=three?`border:1px solid ${p.border};border-top:4px solid ${accent};border-radius:12px;`:style;
+      const body=`<div style="${frame}padding:16px;background:linear-gradient(135deg,${p.surface},${p.soft});"><h3 style="margin:0 0 6px;font-size:17px;${ink(p.ink)}">${label} 카드</h3><p style="margin:0;font-size:15px;${ink(p.ink)}">소개할 내용을 적으세요.</p></div>`;
+      return three?`<div style="${column}">${body}</div>`:body;
     });
     return `<div style="${row}">\n  ${cards.join('\n  ')}\n</div>`;
   }
@@ -74,6 +78,14 @@
         option('말투','짧고 부드러운 존댓말로 말합니다.',p.accent)+
         option('배경','밤 기차가 바닷가 역에 도착했습니다.',p.second)+
         line('여행자의 대답을 기다립니다.'));
+      case 'firstMessage':{
+        const path=(title,message)=>`<details style="margin-top:10px;${border}"><summary style="padding:12px;font-weight:700;${tint}">${title}</summary><div style="padding:12px;"><span class="user-select-all" style="display:block;">${message}</span></div></details>`;
+        return `<div style="margin:16px 0;line-height:1.65;${font}">
+  <div>원하는 장면을 열고 대사만 선택해 복사하세요. 앱에서는 대사를 길게 눌러 범위를 맞추세요.</div>
+  ${path('01 · 플랫폼에서 만나기','막차까지 십 분 남았어. 같이 갈래?')}
+  ${path('02 · 편지를 남기기','이 역에서 널 기다릴게.')}
+</div>`;
+      }
       case 'widthNote':return note('창 너비별 노트','창 너비가 바뀌면 첫 줄부터 다시 선택하세요.',
         line('여행 안내',true)+'<span class="d-block d-md-none">좁은 창에 표시할 문장입니다.</span><span class="d-none d-md-block">넓은 창에 표시할 문장입니다.</span>'+line('즐거운 여행 되세요.'));
       case 'scrollNote':return `<span class="overflow-y-auto position-relative" style="display:block;margin:16px 0;height:168px;${border}background:linear-gradient(135deg,${p.surface},${p.soft});${font}line-height:1.75;">
@@ -91,6 +103,7 @@
   function make(type,palette='minimal') {
     if(type==='numberedFold')return window.ArcaEasy.foldBlock();
     const p=palettes[palette]||palettes.minimal;
+    if(type==='threeCards')return cardRow(p,false,true);
     if(type==='responsiveCards'||type==='choiceCards')return cardRow(p,type==='choiceCards');
     const site=siteBlock(type,p);
     if(site)return site;
