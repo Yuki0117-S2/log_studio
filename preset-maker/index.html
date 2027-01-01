@@ -16,10 +16,16 @@
     <nav class="segmented main-nav" aria-label="주요 화면"><button data-action="route" data-value="library">보관함</button><button data-action="route" data-value="maker">프리셋 만들기</button><button data-action="route" data-value="editor">로그 작성</button></nav>
     <div class="header-end"><span id="saveStatus" role="status">나만의 틀, 나만의 기록</span><button class="icon-button" data-action="help" aria-label="도움말">?</button><a class="studio-link" href="../">Log Studio ↗</a></div>
   </header>
+  <aside hidden class="pm-strip" id="pmConflict" role="alert">
+    <span>다른 탭과 저장본이 달라요. 이 탭의 편집은 별도 사본에 저장돼요.</span>
+    <button data-action="backup">이 탭 백업</button><button data-action="reload-latest">최신본 열기</button>
+  </aside>
+  <aside hidden class="pm-strip" id="pmResume"><span></span><button data-action="review-drafts">사본 확인</button><button data-action="fold-drafts" aria-label="사본 알림 접기">접기</button></aside>
+  <aside hidden class="pm-strip" id="pmBatch"><span></span><button data-action="undo-import">가져오기 되돌리기</button></aside>
   <main id="app"></main>
   <dialog id="dialog" aria-labelledby="dialogTitle"><div class="dialog-head"><h2 id="dialogTitle"></h2><button class="icon-button" data-action="close-dialog" aria-label="닫기">×</button></div><div id="dialogBody"></div></dialog>
   <input type="file" id="fileInput" hidden><div id="toast" role="status"></div>
-  <script src="reference-designs.js"></script><script src="speaker-colors.js"></script><script src="syntax.js"></script><script src="design-editors.js"></script><script src="design-renderer.js"></script><script src="original-preset.js"></script><script src="folio.js?folio=4"></script><script src="engine.js?simple=1"></script><script src="../html-to-image/vendor/html-to-image.js"></script><script src="photo.js"></script><script src="simple-log.js?v=6"></script><link rel="stylesheet" href="../quote-cut/cut.css"><link rel="stylesheet" href="plus.css">
-  <script src="jszip.min.js"></script><script src="../html-to-image/capture.js?v=67"></script><script src="../html-to-image/export-dialog.js"></script><script src="../quote-cut/cut.js"></script><script src="output-check.js"></script><script src="plus-render.js?v=610"></script><script src="plus.js?v=610"></script><script src="app.js?v=69"></script>
+  <script src="reference-designs.js"></script><script src="speaker-colors.js"></script><script src="syntax.js"></script><script src="design-editors.js"></script><script src="design-renderer.js"></script><script src="original-preset.js"></script><script src="folio.js?folio=4"></script><script src="engine.js?v=701"></script><script src="../html-to-image/vendor/html-to-image.js"></script><script src="photo.js"></script><script src="editions.js?v=701"></script><script src="simple-log.js?v=701"></script><link rel="stylesheet" href="../quote-cut/cut.css"><link rel="stylesheet" href="plus.css"><link rel="stylesheet" href="workshop.css?v=701">
+  <script src="jszip.min.js"></script><script src="../html-to-image/capture.js?v=67"></script><script src="../html-to-image/export-dialog.js"></script><script src="../quote-cut/cut.js"></script><script src="output-check.js"></script><script src="plus-render.js?v=701"></script><script src="plus.js?v=701"></script><script src="workshop.js?v=701"></script><script src="rich-copy.js?v=701"></script><script src="app.js?v=701"></script>
 </body>
 </html>

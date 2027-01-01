@@ -4,6 +4,7 @@
   let mediaScene='',state,route='library',libraryTab='presets',filter='all',query='',editorTab='content',currentId='',device='pc',mobilePreview=false,maker=null,selectedNode=null,findOpen=false,imageSlot='main',saveTimer,saveQueue=Promise.resolve(),saveRevision=0,toastTimer;
   const app=$('app'),dialog=$('dialog');
   const current=()=>state.logs.find(x=>x.id===currentId);
+  const timeline=PMWorkshop.history();
   const mediaData=l=>l.preset.design?.editor&&mediaScene?window.PMEditors.sceneData(l,l.scenes.find(s=>s.id===mediaScene)||l.scenes[0]):l;
   const activeImage=source=>{const l=mediaData(source);if(imageSlot.startsWith('film:'))return window.PMEditors.collection(source,l).find(p=>p.id===imageSlot.slice(5))?.image||l.image;return imageSlot==='main'||!source.preset.design?l.image:((l.designImages||={})[imageSlot]||=({src:'',ratio:source.preset.design.images.find(i=>i.id===imageSlot)?.ratio||'1/1',width:100,x:50,y:50}));};
   const button=(label,action,extra='',cls='')=>`<button class="${cls}" data-action="${action}" ${extra}>${label}</button>`;
@@ -11,10 +12,23 @@
   function toast(message){$('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),3200);}
   function status(message){$('saveStatus').textContent=message;}
   let pendingSave = false, recoveryTimer, recoveryRevision = -1;
-  const recoveryKey = 'preset-maker-recovery';
+  const legacyKey='preset-maker-recovery', owner=P.uid(), recoveryKey=legacyKey+':'+owner;
+  const sessionKey='pm-last-writer';
+  let baseline='unread', inFlight='', queuedRevision=-1, conflict=false, draftRevision=-1, previousOwner='';
+  let recoveredKey='', recoveredText='';
+  try {
+    previousOwner=sessionStorage.getItem(sessionKey)||'';
+    // sessionStorage may be inherited on Duplicate tab. Rotate it before any async reads.
+    sessionStorage.setItem(sessionKey,owner);
+  } catch {}
+  const conflictBar=$('pmConflict'), resumeBar=$('pmResume');
+  const revisionOf=P.storeVersion;
+  const draftKey=id=>['pm-draft',id];
   // Only the emergency copy uses references. The workspace, HTML and backups
   // keep the original data URLs. Never rely on an image that only exists in RAM.
-  const imageKeys = new Map(), staged = new Set();
+  const imageKeys=new Map(), staging=new Map(), drains=new Map(), savedImages=new Map();
+  const reloadImages=new Set();
+  let stagingTimer;
   const imagePattern = /(data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+)/gi;
   function imageParts(value) {
     return typeof value === 'string' && value.length > 131072 &&
@@ -36,35 +50,61 @@
   }
   async function indexSavedImages(images) {
     for (const src of images) {
-      if (!imageKeys.has(src)) imageKeys.set(src, await imageKey(src));
+      if(!savedImages.has(src))savedImages.set(src,await imageKey(src));
     }
   }
   // One short-lived record per newly pasted large image covers even a reload
   // before the first full autosave. Wait for commit before allowing a reference.
-  async function imageRecord(key, operation, value) {
+  async function imageRecord(key, operation, value, tab=owner) {
     const db = await P.openStore();
     try {
       return await new Promise((resolve, reject) => {
         const tx = db.transaction('workspace', operation === 'get' ? 'readonly' : 'readwrite');
-        const store = tx.objectStore('workspace'), id = ['recovery-image', key];
+        const store = tx.objectStore('workspace'), id = tab ? ['recovery-image', tab, key] : ['recovery-image', key];
         const request = operation === 'put' ? store.put(value, id) : store[operation](id);
         tx.oncomplete = () => resolve(request.result);
         tx.onabort = () => reject(tx.error);
       });
     } finally { db.close(); }
   }
-  async function prepareRecovery(tags) {
+  async function stageImage(src){
+    const key=savedImages.get(src)||await imageKey(src);
+    if(drains.has(key))await drains.get(key);
+    await imageRecord(key,'put',src);
+    imageKeys.set(src,key);
+  }
+  async function prepareRecovery(tags){
     try {
-      for (const src of largeImages(tags)) {
-        if (imageKeys.has(src)) continue;
-        const key = await imageKey(src);
-        await imageRecord(key, 'put', src);
-        staged.add(key);
-        imageKeys.set(src, key);
+      await Promise.all([...largeImages(tags)].map(src=>{
+        if(imageKeys.has(src))return;
+        if(!staging.has(src))staging.set(src,stageImage(src).finally(()=>staging.delete(src)));
+        return staging.get(src);
+      }));
+    } catch { /* A full JSON copy and beforeunload guard remain available. */ }
+  }
+  function releaseImage(src,key){
+    if(imageKeys.get(src)!==key)return;
+    imageKeys.delete(src);
+    const done=imageRecord(key,'delete').catch(()=>{}).finally(()=>{
+      if(drains.get(key)===done)drains.delete(key);
+    });
+    drains.set(key,done);
+  }
+  function scheduleStaging(){
+    if(stagingTimer!=null)return;
+    stagingTimer=setTimeout(async()=>{
+      stagingTimer=undefined;
+      if(!pendingSave)return;
+      const before=new Set(imageKeys.keys()), version=saveRevision;
+      const images=largeImages(state);
+      if(!images.size)return;
+      await prepareRecovery([...images]);
+      if(pendingSave && version===saveRevision){
+        recoveryRevision=-1;saveRecovery();
+      }else if(!pendingSave){
+        for(const src of images)if(!before.has(src)&&imageKeys.has(src))releaseImage(src,imageKeys.get(src));
       }
-    } catch {
-      // Storage unavailable: the full snapshot and beforeunload guard still apply.
-    }
+    },0);
   }
   function recoveryText() {
     if (!imageKeys.size) return JSON.stringify(state);
@@ -87,13 +127,14 @@
     return '{"format":"pm-image-recovery-1","token":' + JSON.stringify(token) +
       ',"data":' + json + '}';
   }
-  async function restoreRecovery(saved) {
-    const record = JSON.parse(localStorage.getItem(recoveryKey) || 'null');
+  async function restoreRecovery(record, tab, track=false) {
     const compact = record?.format === 'pm-image-recovery-1';
     const copy = compact ? record.data : record;
-    if (!copy || (saved && !(copy.savedAt >= (saved.savedAt || 0)))) return saved;
+    if (!copy || !Array.isArray(copy.logs) || !Array.isArray(copy.presets)) throw Error('복구본이 비어 있어요.');
     if (!compact) return copy;
-    const sources = new Map(Array.from(imageKeys, ([src, key]) => [key, src]));
+    const sources = new Map(Array.from(savedImages, ([src, key]) => [key, src]));
+    for(const [src,key] of imageKeys)sources.set(key,src);
+    let triedDraft=false;
     async function expand(obj) {
       for (const [name, item] of Object.entries(obj)) {
         if (!item || typeof item !== 'object') continue;
@@ -102,12 +143,18 @@
         for (let i = 1; i < parts.length; i += 2) {
           if (typeof parts[i] === 'string') continue;
           const key = parts[i].key;
+          if(track && tab)reloadImages.add(key);
           if (!sources.has(key)) {
-            const src = await imageRecord(key, 'get');
+            let src = await imageRecord(key, 'get', undefined, tab);
+            if (!src && !triedDraft) {
+              triedDraft=true;
+              for(const image of largeImages(await P.readStore()))sources.set(await imageKey(image),image);
+              if(tab)for(const image of largeImages(await P.readStore(draftKey(tab))))sources.set(await imageKey(image),image);
+            }
+            src=src || sources.get(key);
             if (!src || await imageKey(src) !== key) throw Error('사진 복구본을 확인할 수 없습니다.');
             sources.set(key, src);
-            staged.add(key);
-            imageKeys.set(src, key);
+            // The record belongs to its original writer, even across a reload.
           }
           parts[i] = sources.get(key);
         }
@@ -122,7 +169,9 @@
     recoveryTimer = undefined;
     if (!pendingSave || recoveryRevision === saveRevision) return;
     try {
-      localStorage.setItem(recoveryKey, recoveryText());
+      const header={base:baseline,writing:inFlight,version:revisionOf(state),stamp:state.savedAt};
+      localStorage.setItem(recoveryKey, JSON.stringify(header)+'\n'+recoveryText());
+      try {sessionStorage.setItem(sessionKey,owner);} catch {}
       recoveryRevision = saveRevision;
     } catch {
       // A large photo may exceed localStorage. IndexedDB still saves the full log.
@@ -132,39 +181,146 @@
     state.lastLogId = currentId;
     state.maker = maker;
     state.savedAt = Math.max(Date.now(), (Number(state.savedAt) || 0) + 1);
-    if (touchLog && current()) current().updatedAt = Date.now();
+    if (touchLog && route==='editor' && current()) {
+      timeline.record(current());current().updatedAt=Date.now();
+    }
+    state.pmCommit=P.uid();
     saveRevision++;
     pendingSave = true;
+    scheduleStaging();
     // Bound the number of synchronous copies while typing next to large images.
     // Use a fixed interval so continuous input cannot postpone recovery indefinitely.
     if (batchRecovery) recoveryTimer ??= setTimeout(saveRecovery, 150);
     else saveRecovery();
-    status('저장 중…');
+    status(conflict?'작업 사본 저장 중…':'저장 중…');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 180);
+  }
+  function parseRecovery(raw,legacy=false){
+    if(!raw)return null;
+    if(legacy) {
+      const record=JSON.parse(raw), data=record?.format==='pm-image-recovery-1'?record.data:record;
+      return {stamp:data?.savedAt,record:()=>record};
+    }
+    const at=raw.indexOf('\n');
+    if(at<0)throw Error('복구 정보가 올바르지 않아요.');
+    return {...JSON.parse(raw.slice(0,at)),record:()=>JSON.parse(raw.slice(at+1))};
+  }
+  async function resumeOwnEdit(saved) {
+    // A duplicated browser tab may inherit sessionStorage but never writes to that owner's key.
+    const reload=performance.getEntriesByType('navigation')[0]?.type==='reload';
+    for (const key of [reload && previousOwner && legacyKey+':'+previousOwner,legacyKey]) {
+      if(!key)continue;
+      const raw=localStorage.getItem(key), legacy=key===legacyKey;
+      const emergency=parseRecovery(raw,legacy);
+      if(!emergency)continue;
+      if(legacy){
+        if(saved && (saved.pmCommit || !(emergency.stamp>=Number(saved.savedAt||0))))continue;
+      }else{
+        if(emergency.version===baseline || ![emergency.base,emergency.writing].includes(baseline))continue;
+        if(await P.readStore(draftKey(previousOwner)))continue;
+      }
+      const restored=await restoreRecovery(emergency.record(),legacy?'':previousOwner,true);
+      recoveredKey=key;recoveredText=raw;
+      return restored;
+    }
+    return saved;
+  }
+  async function draftList(){
+    const drafts=new Map();
+    try {
+      for (const key of await P.readStore(null)) {
+        if(Array.isArray(key) && key[0]==='pm-draft' && key[1]!==owner)
+          drafts.set(key[1],{id:key[1],type:'draft'});
+      }
+    } catch {}
+    try {
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i),legacy=key===legacyKey;
+        if(!key || (!legacy&&!key.startsWith(legacyKey+':')) || key===recoveryKey || key===recoveredKey)continue;
+        const id=legacy?'legacy':key.slice(legacyKey.length+1);
+        try{
+          const info=parseRecovery(localStorage.getItem(key),legacy);
+          if(!info || info.version===baseline)continue;
+          if(legacy && baseline!=='empty' && baseline!=='unread' && !(info.stamp>Number(state.savedAt||0)))continue;
+          drafts.set('local-'+id,{id,type:'local',stamp:info.stamp});
+        } catch {}
+      }
+    } catch {}
+    return [...drafts.values()];
+  }
+  let foldedRecoveries=false,knownDrafts='';
+  async function countRecoveries(){
+    const rows=await draftList();
+    const signature=rows.map(r=>r.type+'-'+r.id).sort().join('|');
+    if(knownDrafts!==signature)foldedRecoveries=false;
+    knownDrafts=signature;
+    resumeBar.hidden=!rows.length||foldedRecoveries;
+    if($('pmReviewAll'))$('pmReviewAll').hidden=!rows.length;
+    resumeBar.querySelector('span').textContent='다른 탭 또는 중단된 작업의 사본 '+rows.length+'개';
+  }
+  async function showRecoveries(){
+    const rows=await draftList();
+    if(!rows.length){resumeBar.hidden=true;return toast('현재 남아 있는 사본이 없어요.');}
+    modal('보관된 작업 사본',`<p class="muted">최근 저장본은 그대로 유지돼요. 사본에서 필요한 로그와 프리셋만 골라 가져오거나 백업 파일을 저장하세요. 임시 복구본은 다른 탭에서 저장을 마치면 사라질 수 있어요.</p><div class="pm-list">${rows.map((row,i)=>`<div class="pm-item"><b>${row.type==='draft'?'저장 충돌 사본':'임시 복구본'} ${i+1}</b> ${row.stamp?e(new Date(row.stamp).toLocaleString('ko-KR')):''} ${button('살펴보기','review-draft',`data-id="${e(row.id)}" data-value="${row.type}"`)}</div>`).join('')}</div>`);
+  }
+  async function openRecovery(id,type){
+    let copy;
+    if(type==='draft')copy=await P.readStore(draftKey(id));
+    else {
+      const legacy=id==='legacy', raw=localStorage.getItem(legacy?legacyKey:legacyKey+':'+id);
+      if(raw)copy=await restoreRecovery(parseRecovery(raw,legacy).record(),legacy?'':id);
+    }
+    if(!copy)return toast('사본이 갱신되었어요. 다시 확인해 주세요.');
+    chooseImport({format:'log-studio-preset-maker',version:1,type:'backup',data:copy},true);
   }
   function flush() {
     clearTimeout(saveTimer);
     if (recoveryTimer != null) saveRecovery();
-    const revision = saveRevision, snapshot = P.clone(state);
-    saveQueue = saveQueue.catch(() => {}).then(async () => {
-      await P.writeStore(snapshot);
-      const images = largeImages(snapshot);
+    if (!pendingSave) return Promise.resolve(!conflict);
+    if (queuedRevision===saveRevision) return saveQueue;
+    const revision=saveRevision, snapshot=P.clone(state);
+    queuedRevision=revision;
+    saveQueue = saveQueue.catch(()=>{}).then(async () => {
+      // A queue can contain several snapshots from this tab. Always use the last committed base.
+      inFlight=revisionOf(snapshot);
+      if(revision!==saveRevision){recoveryRevision=-1;saveRecovery();}
+      const result=await P.writeStore(snapshot, conflict?'conflict':baseline, owner);
+      conflict=result.conflict;
+      if (conflict) {
+        draftRevision=revision;
+        conflictBar.hidden=false;
+        status('충돌 · 작업 사본 저장됨');
+      } else {
+        baseline=inFlight;
+      }
+      inFlight='';
+      if(revision!==saveRevision){
+        recoveryRevision=-1;
+        saveRecovery();
+      }
+      const images=largeImages(snapshot);
       try { await indexSavedImages(images); } catch { /* Keep the full recovery path. */ }
       if (revision === saveRevision) {
-        pendingSave = false;
-        try { localStorage.removeItem(recoveryKey); } catch {}
-        status('● 자동 저장됨 · ' + new Date().toLocaleTimeString('ko-KR', {hour:'2-digit',minute:'2-digit'}));
-        for (const src of imageKeys.keys()) {
-          if (!images.has(src)) imageKeys.delete(src);
-        }
-        for (const key of [...staged]) {
-          staged.delete(key);
-          imageRecord(key, 'delete').catch(() => staged.add(key));
-        }
+        pendingSave=false;
+        try {
+          localStorage.removeItem(recoveryKey);
+          if(recoveredKey && localStorage.getItem(recoveredKey)===recoveredText){
+            localStorage.removeItem(recoveredKey);
+            if(recoveredKey!==legacyKey)for(const key of reloadImages)imageRecord(key,'delete',undefined,previousOwner).catch(()=>{});
+            reloadImages.clear();
+          }
+          recoveredKey=recoveredText='';
+        } catch {}
+        if(!conflict)status('● 자동 저장됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));
+        // Newly pasted but not yet attached pictures belong to the next save.
+        for(const src of savedImages.keys())if(!images.has(src))savedImages.delete(src);
+        for(const [src,key] of imageKeys)if(images.has(src))releaseImage(src,key);
       }
-      return true;
-    }).catch(err => {
+      return !conflict;
+    }).catch(err=>{
+      inFlight='';
+      if(queuedRevision===revision)queuedRevision=-1;
       status('저장 실패 · 백업을 내려받아 주세요');
       toast('저장하지 못했어요. 전체 백업으로 작업을 보관해 주세요.');
       console.error(err);
@@ -177,7 +333,7 @@
   function modal(title,body){$('dialogTitle').textContent=title;$('dialogBody').innerHTML=body;if(!dialog.open)dialog.showModal();}
   function closeModal(){dialog.close();}
   function pickFile(accept,callback){const input=$('fileInput');input.accept=accept;input.value='';input.onchange=async()=>{const file=input.files[0];if(!file)return;try{if(file.size>40*1024*1024)throw new Error('40MB 이하 파일을 선택해 주세요.');await callback(file);}catch(err){toast(err.message);}};input.click();}
-  function setRoute(next){route=next;if(next==='editor'&&!current()){currentId=state.lastLogId||state.logs[0]?.id||'';if(!current())newLog(state.presets[0],false);}location.hash=next;render();}
+  function setRoute(next){const changed=next!==route;route=next;if(next==='editor'&&!current()){currentId=state.lastLogId||state.logs[0]?.id||'';if(!current())newLog(state.presets[0],false);}location.hash=next;render();if(changed)window.scrollTo({top:0,behavior:'instant'});}
   function newLog(preset,navigate=true){const log=P.createLog(preset);imageSlot='main';mediaScene='';state.logs.unshift(log);currentId=log.id;dirty();if(navigate)setRoute('editor');}
   function render(){if(route==='editor'&&current()?.preset.kind==='custom'&&editorTab==='images'&&!current().preset.fields.some(f=>f.role==='image'))editorTab='content';document.querySelectorAll('.main-nav button').forEach(b=>{b.classList.toggle('active',b.dataset.value===route);b.setAttribute('aria-current',b.dataset.value===route?'page':'false');});app.innerHTML=route==='library'?library():route==='maker'?makerView():editor();
     // HTML parsing drops the first line break just inside a textarea.
@@ -197,11 +353,13 @@
       window.PMSimple.mount($('simpleEditor'),log,()=>{
         $('editorHeading').textContent=log.title||'제목 없는 로그';
         dirty();
-      },mobilePreview);
-    }else{adaptCustomUI();updatePreview();}}
+      },mobilePreview,chooseImport);
+    }else{adaptCustomUI();updatePreview();}
+    if(route==='editor')timeline.watch(current());
+  }
   function adaptCustomUI(){const log=current();if(route!=='editor'||log?.preset.kind!=='custom')return;const has=role=>log.preset.fields.some(f=>f.role===role);if(!has('image'))document.querySelector('[data-action="editor-tab"][data-value="images"]')?.remove();if(!has('subtitle'))document.querySelector('[data-bind="subtitle"]')?.closest('.field')?.remove();if(!has('title')){const label=document.querySelector('[data-bind="title"]')?.previousElementSibling;if(label)label.textContent='작업 이름';}document.querySelector('[data-bind="note"]')?.closest('details')?.remove();if(!has('body')&&$('bodyInput')){const notice=document.createElement('div');notice.className='note sand';notice.textContent='이 틀에는 전체 본문 입력칸이 없어요. 아래 원고는 보관되며, 별도 입력칸으로 내용을 작성할 수 있어요.';$('bodyInput').before(notice);}}
   function library(){const presets=state.presets.filter(p=>(filter!=='favorite'||p.favorite)&&(filter==='all'||filter==='favorite'||p.category===filter)&&(!query||(p.name+' '+p.description).toLowerCase().includes(query.toLowerCase())));const logs=state.logs.filter(x=>!query||x.title.toLowerCase().includes(query.toLowerCase()));
-    return `<div class="library-shell"><aside class="library-nav" aria-label="프리셋 분류"><div class="eyebrow">PRESETS</div>${[['all','전체'],['favorite','즐겨찾기'],['문서','# 문서'],['대화','# 대화'],['기록','# 기록'],['장르','# 장르'],['내 프리셋','# 내 프리셋']].map(([value,label])=>button(label+'<small>'+state.presets.filter(p=>value==='all'||(value==='favorite'?p.favorite:p.category===value)).length+'</small>','filter',`data-value="${value}"`,filter===value?'active':'')).join('')}<div class="nav-backup">${button('전체 백업 내려받기','backup')}${button('백업에서 복원','import')}</div></aside><div class="library"><div class="library-tabs">${button(`프리셋 <span class="badge">${state.presets.length}</span>`,'library-tab','data-value="presets"',libraryTab==='presets'?'active':'')}${button(`작성한 로그 <span class="badge pink">${state.logs.length}</span>`,'library-tab','data-value="logs"',libraryTab==='logs'?'active':'')}</div><div class="library-toolbar"><input id="librarySearch" class="search" placeholder="이름·태그로 찾기" aria-label="보관함 검색" value="${e(query)}"><span class="spacer"></span>${libraryTab==='presets'?button('순서 변경','preset-order'):''}${button('파일 가져오기','import')}${button(libraryTab==='presets'?'프리셋 내보내기':'전체 백업','export-library')}${button('+ HTML로 새 프리셋','route','data-value="maker"','primary')}</div>${libraryTab==='presets'?`<div class="preset-grid">${presets.map(p=>presetCard(p)).join('')}</div>${!presets.length?'<div class="empty"><h3>조건에 맞는 프리셋이 없어요</h3><p>다른 이름이나 태그로 찾아보세요.</p></div>':''}<div class="row recent-heading"><h2>최근 작성한 로그</h2><span class="badge pink">${state.logs.length}</span>${button('모두 보기 →','library-tab','data-value="logs"','text-button spacer')}</div>${logsView(state.logs.slice(0,3))}`:logsView(logs)}<div class="library-foot"><span><i class="dot"></i>이 브라우저에 자동 저장됩니다.</span><span>작업을 옮기거나 보관하려면 전체 백업을 내려받으세요.</span>${button('전체 백업','backup','','text-button')}${button('복원','import','','text-button')}</div></div></div>`;
+    return `<div class="library-shell"><aside class="library-nav" aria-label="프리셋 분류"><div class="eyebrow">PRESETS</div>${[['all','전체'],['favorite','즐겨찾기'],['문서','# 문서'],['대화','# 대화'],['기록','# 기록'],['장르','# 장르'],['내 프리셋','# 내 프리셋']].map(([value,label])=>button(label+'<small>'+state.presets.filter(p=>value==='all'||(value==='favorite'?p.favorite:p.category===value)).length+'</small>','filter',`data-value="${value}"`,filter===value?'active':'')).join('')}<div class="nav-backup">${button('전체 백업 내려받기','backup')}${button('백업에서 복원','import')}<button id="pmReviewAll" data-action="review-drafts" ${knownDrafts?'':'hidden'}>작업 사본 확인</button></div></aside><div class="library"><div class="library-tabs">${button(`프리셋 <span class="badge">${state.presets.length}</span>`,'library-tab','data-value="presets"',libraryTab==='presets'?'active':'')}${button(`작성한 로그 <span class="badge pink">${state.logs.length}</span>`,'library-tab','data-value="logs"',libraryTab==='logs'?'active':'')}</div><div class="library-toolbar"><input id="librarySearch" class="search" placeholder="이름·태그로 찾기" aria-label="보관함 검색" value="${e(query)}"><span class="spacer"></span>${libraryTab==='presets'?button('순서 변경','preset-order'):''}${button('파일 가져오기','import')}${button(libraryTab==='presets'?'프리셋 내보내기':'전체 백업','export-library')}${button('+ HTML로 새 프리셋','route','data-value="maker"','primary')}</div>${libraryTab==='presets'?`<div class="preset-grid">${presets.map(p=>presetCard(p)).join('')}</div>${!presets.length?'<div class="empty"><h3>조건에 맞는 프리셋이 없어요</h3><p>다른 이름이나 태그로 찾아보세요.</p></div>':''}<div class="row recent-heading"><h2>최근 작성한 로그</h2><span class="badge pink">${state.logs.length}</span>${button('모두 보기 →','library-tab','data-value="logs"','text-button spacer')}</div>${logsView(state.logs.slice(0,3))}`:logsView(logs)}<div class="library-foot"><span><i class="dot"></i>이 브라우저에 자동 저장됩니다.</span><span>작업을 옮기거나 보관하려면 전체 백업을 내려받으세요.</span>${button('전체 백업','backup','','text-button')}${button('복원','import','','text-button')}</div></div></div>`;
   }
   function presetCard(p){return `<article class="preset-card"><button class="thumbnail" data-action="new-log" data-id="${e(p.id)}" aria-label="${e(p.name)} 프리셋으로 로그 쓰기"><iframe tabindex="-1" title="${e(p.name)} 디자인 썸네일" data-thumb="${e(p.id)}" sandbox=""></iframe></button><div class="card-name"><h3>${e(p.name)}</h3>${button(p.favorite?'★':'☆','favorite',`data-id="${e(p.id)}" aria-label="${e(p.name)} 즐겨찾기" aria-pressed="${!!p.favorite}"`,'star '+(p.favorite?'on':''))}</div><div class="card-meta">${e(p.description||'내 HTML 프리셋')}</div><div class="card-footer">${button('로그 쓰기 ↗','new-log',`data-id="${e(p.id)}"`,'text-button small')}${button('복제','duplicate-preset',`data-id="${e(p.id)}"`,'text-button small')}${button('⋯','preset-menu',`data-id="${e(p.id)}" aria-label="${e(p.name)} 관리"`,'text-button small')}</div></article>`;}
   function logsView(logs){if(!logs.length)return `<div class="empty"><div class="empty-symbol">✧</div><h3>첫 번째 이야기를 기다리고 있어요</h3><p>프리셋에서 ‘로그 쓰기’를 누르면 새 작업이 시작돼요.</p>${button('기본 프리셋으로 시작','new-log',`data-id="${e(state.presets[0]?.id||'')}"`,'soft')}</div>`;return `<div class="log-grid">${logs.map(l=>`<article class="log-card"><div class="row between"><h3>${e(l.title||'제목 없는 로그')}</h3>${button('⋯','log-menu',`data-id="${e(l.id)}" aria-label="로그 관리"`,'icon-button')}</div><p>${e(l.preset.name)} · ${new Date(l.updatedAt).toLocaleDateString('ko-KR')}</p><div class="row between"><span class="badge"><i class="dot"></i>저장한 작업</span>${button('이어서 쓰기 →','open-log',`data-id="${e(l.id)}"`,'text-button small')}</div></article>`).join('')}</div>`;}
@@ -377,8 +535,29 @@
       field('대사 강조 배경','style.highlight',s.highlight,'color')+'</div>'+
       field('본문 폰트','style.font',s.font,'text','list="folioFonts"');
   }
-  function editor(){const l=current();if(!l)return '';return `<div class="work-titlebar"><div><h1 id="editorHeading">${e(l.title||'제목 없는 로그')}</h1><div class="meta"><span id="presetLabel">${e(l.preset.name)}</span> ${button('교체','switch-preset','','text-button small')}<span class="badge">이 로그에만 적용</span></div></div><div class="work-actions"><button data-action="plus" class="soft">편집 · 발췌</button><button data-action="quote">명대사 컷</button><button data-action="publish">이미지 · 분할</button>${button('새 로그','new-log',`data-id="${e(l.preset.id)}"`)}${button('프로젝트 저장 ↓','export-project')}${button('게시용 HTML','export-html','','primary')}</div></div><div class="mobile-switch">${button('입력','mobile-view','data-value="input"',mobilePreview?'':'soft')}${button('미리보기','mobile-view','data-value="preview"',mobilePreview?'soft':'')}</div>${l.preset.kind==='simple-log'?'<div id="simpleEditor"></div>':editorWorkspace(l)}`;}
+  function editor(){const l=current();if(!l)return '';return `<div class="work-titlebar"><div><h1 id="editorHeading">${e(l.title||'제목 없는 로그')}</h1><div class="meta"><span id="presetLabel">${e(l.preset.name)}</span> ${button('교체','switch-preset','','text-button small')}<span class="badge">이 로그에만 적용</span></div><div class="pm-rail" role="group" aria-label="작업 도구"><button data-action="pm-undo" title="실행 취소 (Ctrl+Z)">↶ 실행 취소</button><button data-action="pm-redo" title="다시 실행 (Ctrl+Shift+Z)">↷ 다시 실행</button><button data-action="pm-find" title="설정 찾기 (Ctrl+K)">설정 찾기</button><button data-action="pm-transfer">장면 복사</button></div></div><div class="work-actions"><button data-action="plus" class="soft">편집 · 발췌</button><button data-action="quote">명대사 컷</button><button data-action="publish">이미지 · 분할</button>${button('새 로그','new-log',`data-id="${e(l.preset.id)}"`)}${button('프로젝트 저장 ↓','export-project')}${button('게시용 HTML','export-html','','primary')}</div></div><div class="mobile-switch">${button('입력','mobile-view','data-value="input"',mobilePreview?'':'soft')}${button('미리보기','mobile-view','data-value="preview"',mobilePreview?'soft':'')}</div>${l.preset.kind==='simple-log'?'<div id="simpleEditor"></div>':editorWorkspace(l)}`;}
+  function stepHistory(direction){
+    const log=current(),root=$('simpleEditor')?.shadowRoot;
+    if(!log)return;
+    const active=root?.querySelector('.tabs .on')?.dataset.tab;
+    const page=active==='content'?root?.querySelector('.parts .on')?.dataset.tab:active;
+    const offset=root?.querySelector('.ed')?.scrollTop||0;
+    if(!timeline.step(log,direction))return toast('이 탭에서 더 이상 바꿀 기록이 없어요.');
+    PMSimple.leave(log);mediaScene='';imageSlot='main';editorTab=editorTab||'content';
+    dirty();render();
+    const next=$('simpleEditor')?.shadowRoot;
+    if(page && next){
+      next.querySelector('[data-tab="'+page+'"]')?.click();
+      next.querySelector('.ed').scrollTop=offset;
+    }
+    toast(direction==='undo'?'변경을 되돌렸어요.':'변경을 다시 실행했어요.');
+  }
   function showStyle(key) {
+    if(typeof key==='object'){
+      editorTab='content';mobilePreview=false;render();
+      if(!PMWorkshop.focusTarget(current(),key.field))toast('이 프리셋에 표시된 설정을 확인해 주세요.');
+      return;
+    }
     editorTab='style';
     mobilePreview=false;
     render();
@@ -444,7 +623,11 @@
   function selectNode(node){selectedNode=node;render();}
   function showSwitch(){const l=current();modal('내용은 그대로, 틀만 바꾸기',`<p class="muted" style="margin-bottom:17px">새 틀에서 쓰지 않는 전용 설정도 보관합니다.</p><div class="choice-grid">${state.presets.map(p=>`<button class="choice ${l.preset.id===p.id?'active':''}" data-action="apply-preset" data-id="${e(p.id)}"><b>${e(p.name)}</b><small>${e(p.description)}</small></button>`).join('')}</div>`);}
   function applyPreset(id){const l=current(),p=state.presets.find(x=>x.id===id);if(!p)return;if(id===l.preset.id&&l.preset.version===p.version){closeModal();return;}if(l.preset.kind==='simple-log')window.PMSimple.leave(l);
-    if(p.kind==='simple-log')window.PMSimple.enter(l);
+    if(p.kind==='simple-log')window.PMSimple.enter(l,p);
+    if(l.preset.kind==='simple-log' && p.kind!=='simple-log' && !l.image?.src && l.simpleLog){
+      const cover=PMWorkshop.coverURL(l.simpleLog,false)||PMWorkshop.coverURL(l.simpleLog,true);
+      if(cover&&!PMWorkshop.hiddenURLs(l).has(cover))l.image.src=cover;
+    }
     const upgrading=id===l.preset.id&&l.preset.version!==p.version;if(upgrading){const backup=P.clone(l);backup.id=P.uid();backup.title+=' · 이전 프리셋 백업';state.logs.unshift(backup);}const old={presetId:l.preset.id,name:l.preset.name,values:P.clone(l.values),custom:P.clone(l.custom),style:P.clone(l.style),styleOverrides:P.clone(l.styleOverrides||{}),designImages:P.clone(l.designImages||{})};l.orphaned=l.orphaned||[];const previous=upgrading?old:l.orphaned.find(x=>x.presetId===id);l.orphaned=l.orphaned.filter(x=>x.presetId!==id&&x.presetId!==old.presetId);l.orphaned.push(old);const fresh=P.createLog(p);imageSlot='main';mediaScene='';l.primarySceneId||=l.scenes[0].id;l.designImages={...(fresh.designImages||{}),...(previous?.designImages||{})};l.preset=fresh.preset;l.values={...fresh.values,...(previous?.values||{})};l.custom={...fresh.custom,...(previous?.custom||{})};l.style=previous?.style||fresh.style;l.styleOverrides=previous?.styleOverrides||{};closeModal();dirty();render();toast(upgrading?'새 형식을 적용하고 이전 로그는 백업 사본으로 보관했어요.':'내용을 보존하고 프리셋을 교체했어요.');}
   function showPresetOrder(focusId='',direction=''){
     const scrollTop=$('presetOrderList')?.scrollTop||0;
@@ -507,9 +690,119 @@
   function showPresetMenu(id){const p=state.presets.find(x=>x.id===id);modal(p.name,`<label class="field"><span>프리셋 이름</span><input id="renamePreset" value="${e(p.name)}" maxlength="80"></label><div class="row wrap">${button('이름 저장','rename-preset',`data-id="${e(id)}"`,'primary')}${button('파일로 내보내기','export-preset',`data-id="${e(id)}"`)}${p.kind==='custom'?button('입력칸 편집','edit-preset',`data-id="${e(id)}"`):''}</div><p class="field-hint" style="margin-top:17px">이 프리셋으로 이미 만든 로그는 바뀌지 않아요.</p>`);}
   async function exportHTML(){const l=current();const body=PlusRender.main(l,true),doc=new DOMParser().parseFromString(body,'text/html');doc.querySelectorAll('*').forEach(n=>[...n.attributes].filter(a=>a.name.startsWith('data-pm-')||['data-scene','data-line','data-field'].includes(a.name)).forEach(a=>n.removeAttribute(a.name)));const html=doc.head.innerHTML+doc.body.innerHTML;
     const warning=PlusRender.pairingWarning(l);
-    modal('게시용 HTML',`${warning?'<p class="note sand" role="status">'+e(warning)+'</p>':''}<p class="muted" style="margin-bottom:13px">아래 코드를 게시판의 HTML 편집 화면에 붙여넣으세요.</p>${l.preset.kind==='simple-log'?'<p class="muted" style="white-space:pre-line">'+e($('simpleEditor').shadowRoot.getElementById('warn').textContent)+'</p>':photoNotice(l,doc,html)}<textarea id="exportCode" class="output-code" aria-label="게시용 HTML" readonly>${e(html)}</textarea><div class="dialog-actions">${button('HTML 복사 → 아카 편집기','open-editor')}${button('HTML 복사 → 이미지 변환','open-image-tool')}${button('HTML 파일 저장','download-html')}${button('HTML 복사','copy-html','','primary')}</div>`);}
-  function validatePreset(p){if(!p||typeof p.name!=='string'||p.name.length>100||!['custom','letter',...P.seeds().map(x=>x.kind)].includes(p.kind))throw new Error('올바른 프리셋 파일이 아니에요.');if(p.kind==='custom'){if(typeof p.html!=='string'||!Array.isArray(p.fields)||p.fields.length>500)throw new Error('입력칸 정보를 읽을 수 없어요.');p.html=P.sanitize(p.html).html;p.fields=p.fields.filter(f=>/^n\d+$/.test(f.id)&&P.fieldRoles.includes(f.role));p.special=[];}else{const base=P.seeds().find(x=>x.kind===p.kind);if(base&&!p.design)p.special=base.special;if(p.design){if(!p.design.html||!Array.isArray(p.design.fields)||!Array.isArray(p.design.images)||!p.design.templates)throw new Error('디자인 정보를 읽을 수 없어요.');p.design.html=P.sanitize(p.design.html).html;for(const key of Object.keys(p.design.templates))p.design.templates[key]=P.sanitize(p.design.templates[key]).html;p.special=p.design.fields;}}return p;}
-  async function importFile(file){const data=JSON.parse(await file.text());if(data.format!=='log-studio-preset-maker'||data.version!==1)throw new Error('이 도구에서 저장한 프리셋·프로젝트·백업 파일을 선택해 주세요.');let presets=[],logs=[];if(data.type==='preset')presets=[data.data];else if(data.type==='presets')presets=data.data;else if(data.type==='project')logs=[data.data];else if(data.type==='backup'){presets=data.data.presets;logs=data.data.logs;}else throw new Error('지원하지 않는 파일 형식이에요.');if(!Array.isArray(presets)||!Array.isArray(logs))throw new Error('파일의 자료 구성을 확인해 주세요.');const safePresets=presets.map(raw=>{const p=validatePreset(P.clone(raw));p.id=P.uid();return p;});const safeLogs=logs.map(raw=>{const l=P.clone(raw);validatePreset(l.preset);if(!Array.isArray(l.scenes)||!l.scenes.length||!l.scenes.every(s=>typeof s.body==='string')||typeof l.title!=='string'||!l.style||!l.image)throw new Error('로그 자료가 불완전해요.');l.id=P.uid();l.scenes.forEach(s=>{const oldId=s.id;s.id=P.uid();if(Array.isArray(l.simpleLog?.logs))for(const row of l.simpleLog.logs)if(row.pmScene===oldId)row.pmScene=s.id;if(l.primarySceneId===oldId)l.primarySceneId=s.id;});if(l.preset.design?.editor&&!l.scenes.some(s=>s.id===l.primarySceneId))l.primarySceneId=l.scenes[0].id;l.values=l.values||{};l.custom=l.custom||{};l.updatedAt=Date.now();return l;});state.presets.push(...safePresets);state.logs.unshift(...safeLogs);dirty();render();toast(`${safePresets.length}개 프리셋 · ${safeLogs.length}개 로그를 사본으로 가져왔어요.`);}
+    modal('게시용 HTML',`${warning?'<p class="note sand" role="status">'+e(warning)+'</p>':''}<p class="muted" style="margin-bottom:13px">아래 코드를 게시판의 HTML 편집 화면에 붙여넣으세요.</p>${l.preset.kind==='simple-log'?'<p class="muted" style="white-space:pre-line">'+e($('simpleEditor').shadowRoot.getElementById('warn').textContent)+'</p>':photoNotice(l,doc,html)}<div class="note sand"><b>일반 모드용 · 실험 기능</b><p>‘그림까지 복사’는 보관함의 게시 주소를 우선 사용하고, 파일 그림은 정지 PNG로 변환해요. 표지 글자는 그림과 분리될 수 있어요. 움직이는 그림은 게시 주소가 필요해요. 붙여넣은 뒤 업로드와 배치를 확인하세요.</p><button data-action="pm-rich">그림까지 복사</button><div id="pmCopyReport" role="status"></div></div><textarea id="exportCode" class="output-code" aria-label="게시용 HTML" readonly>${e(html)}</textarea><div class="dialog-actions">${button('HTML 복사 → 아카 편집기','open-editor')}${button('HTML 복사 → 이미지 변환','open-image-tool')}${button('HTML 파일 저장','download-html')}${button('HTML 복사','copy-html','','primary')}</div>`);}
+  function validatePreset(p){
+    if(p?.edition!=null && (p.kind!=='simple-log'||!PMEditions.row(p.edition)))throw Error('지원하지 않는 테마 정보가 있어요.');
+    const fieldList=xs=>Array.isArray(xs)&&xs.every(f=>f&&typeof f==='object'&&!Array.isArray(f));
+    if(p?.kind==='custom'&&!fieldList(p.fields))throw Error('직접 만든 프리셋의 입력칸을 확인해 주세요.');
+    if(p?.design){
+      const d=p.design;
+      if(typeof d.html!=='string'||!fieldList(d.fields)||!fieldList(d.images)||!d.templates||
+         typeof d.templates!=='object'||Object.values(d.templates).some(t=>typeof t!=='string'))
+         throw Error('디자인 템플릿 정보가 불완전해요.');
+    }
+    if(!p||typeof p.name!=='string'||p.name.length>100||!['custom','letter',...P.seeds().map(x=>x.kind)].includes(p.kind))throw new Error('올바른 프리셋 파일이 아니에요.');if(p.kind==='custom'){if(typeof p.html!=='string'||!Array.isArray(p.fields)||p.fields.length>500)throw new Error('입력칸 정보를 읽을 수 없어요.');p.html=P.sanitize(p.html).html;p.fields=p.fields.filter(f=>/^n\d+$/.test(f.id)&&P.fieldRoles.includes(f.role));p.special=[];}else{const base=P.seeds().find(x=>x.kind===p.kind);if(base&&!p.design)p.special=base.special;if(p.design){if(!p.design.html||!Array.isArray(p.design.fields)||!Array.isArray(p.design.images)||!p.design.templates)throw new Error('디자인 정보를 읽을 수 없어요.');p.design.html=P.sanitize(p.design.html).html;for(const key of Object.keys(p.design.templates))p.design.templates[key]=P.sanitize(p.design.templates[key]).html;p.special=p.design.fields;}}return p;}
+  let lastBatch=null;
+  async function importFile(file){chooseImport(PMWorkshop.parse(await file.text()));}
+  function refreshBatch(){
+    const bar=$('pmBatch');
+    bar.hidden=!lastBatch;
+    if(lastBatch)bar.querySelector('span').textContent=`프리셋 ${lastBatch.presets.length}개 · 로그 ${lastBatch.logs.length}개를 사본으로 가져왔어요.${lastBatch.local?' 이 탭에서만 되돌릴 수 있어요.':''}`;
+  }
+  async function undoImport(){
+    if(!lastBatch)return;
+    const changed=new Set();
+    // Opening a scene can create its default photo controls. Ignore those exact
+    // defaults and measured image sizes, keeping all actual edits and timestamps.
+    function comparable(item){
+      const editor=item.preset?.design?.editor;
+      if(!item.simpleLog&&!editor?.repeat)return JSON.stringify(item);
+      const copy=P.clone(item);
+      if(editor?.repeat && copy.scenes.length>1){
+        const key=copy.preset.id;
+        const initial=PMEditors.sceneData(copy,{id:''});
+        const defaults=[JSON.stringify(initial)];
+        if(editor.collection){
+          PMEditors.collection(copy,initial);
+          defaults.push(JSON.stringify(initial));
+        }
+        for(const scene of copy.scenes){
+          const states=scene.designStates;
+          if(!states||scene.id===copy.primarySceneId)continue;
+          if(defaults.includes(JSON.stringify(states[key])))delete states[key];
+          if(!Object.keys(states).length)delete scene.designStates;
+        }
+      }
+      if(copy.simpleLog){
+        for(const img of copy.simpleLog.images||[]){delete img.w;delete img.h;delete img.iconSrc;delete img.liveSig;}
+        const cover=copy.simpleLog.cover;
+        if(cover){delete cover.iw;delete cover.ih;delete cover.iwSrc;}
+      }
+      return JSON.stringify(copy);
+    }
+    for(const key of ['logs','presets']){
+      const items=new Map(lastBatch[key].map(item=>[item.id,item]));
+      const keep=state[key].filter(item=>{
+        if(!items.has(item.id))return true;
+        if(comparable(item)!==comparable(items.get(item.id))){
+          changed.add(item.id);return true;
+        }
+        if(key==='presets' && (state.logs.some(log=>log.preset.id===item.id)||maker?.editingId===item.id)){
+          changed.add(item.id);return true;
+        }
+        return false;
+      });
+      state[key]=keep;
+    }
+    if(!current())currentId=state.logs.some(l=>l.id===lastBatch.previous)?lastBatch.previous:'';
+    lastBatch=null;refreshBatch();dirty(false);setRoute('library');
+    if(!await flush() && pendingSave)return;
+    toast(changed.size?`가져온 뒤 수정했거나 사용 중인 ${changed.size}개는 보존했어요.`:'방금 가져온 사본만 되돌렸어요.');
+  }
+  function chooseImport(pack,recovery=false){
+    const {rows,notices}=PMWorkshop.catalog(pack);
+    const defaultPick=row=>!recovery && (pack.type!=='backup' || row.kind==='log' || !String(row.value.id||'').startsWith('builtin-'));
+    const list=rows.map((row,i)=>{
+      const val=row.value;
+      const info=row.kind==='log'?`${val.preset?.name||''} · 장면 ${val.scenes?.length||0}개${val.simpleLog?' · 보관함 그림 '+(val.simpleLog.images?.length||0)+'장':''}`:val.description||'프리셋';
+      return `<label class="pm-item"><input type="checkbox" value="${i}" ${defaultPick(row)?'checked':''}><span><small>${e(row.source || (row.kind==='log'?'로그':'프리셋'))}</small><b>${e(row.name||'제목 없음')}</b><small>${e(info)}</small>${row.warnings.slice(0,8).map(w=>`<small class="pm-caution">${e(w)}</small>`).join('')}${row.warnings.length>8?`<small>외 ${row.warnings.length-8}건</small>`:''}</span></label>`;
+    }).join('');
+    modal(recovery?'작업 사본에서 복원':pack.format==='GIM-ALL'?'GIM-ALL에서 가져오기':'골라 가져오기',
+      `<p class="muted">선택한 항목은 새 사본으로 추가돼요. 기존 원고와 설정은 그대로 유지돼요. 최근 가져오기 한 묶음은 이 탭에서 되돌릴 수 있어요.</p>
+      ${recovery?'<p class="note sand">작성 중인 HTML 설계와 모든 원본 데이터는 전체 백업으로 보관할 수 있어요.</p>':''}
+      ${notices.length?`<p class="note sand">${notices.map(e).join('<br>')}</p>`:''}
+      <div class="pm-picks"><button id="pmAll">모두 선택</button><button id="pmNone">선택 해제</button><span role="status" id="pmCount"></span></div>
+      <div class="pm-list" id="pmImports">${list}</div>
+      <p class="pm-caution" id="pmImportError" role="alert"></p>
+      <div class="dialog-actions">${recovery?'<button id="pmSaveDraft">이 사본 전체 백업</button>':''}<button data-action="close-dialog">취소</button><button id="pmRestore" class="primary">선택한 항목 가져오기</button></div>`);
+    const all=[...$('pmImports').querySelectorAll('input')], submit=$('pmRestore');
+    const selected=()=>all.filter(el=>el.checked).map(el=>rows[Number(el.value)]);
+    function count(){
+      const size=selected().length;
+      $('pmCount').textContent=`${size} / ${rows.length} 선택`;submit.disabled=!size;
+    }
+    $('pmImports').onchange=count;
+    $('pmAll').onclick=()=>{all.forEach(el=>el.checked=true);count();};
+    $('pmNone').onclick=()=>{all.forEach(el=>el.checked=false);count();};
+    if(recovery)$('pmSaveDraft').onclick=()=>download('프리셋제조기-저장사본.json',packageOf('backup',pack.data));
+    count();
+    submit.onclick=async()=>{
+      submit.disabled=true;
+      try{
+        const {logs,presets}=PMWorkshop.prepare(selected(),validatePreset);
+        if(!logs.length&&!presets.length)return;
+        const batch=P.clone({logs,presets,previous:currentId,local:true});
+        state.presets=state.presets.concat(presets);state.logs=logs.concat(state.logs);
+        lastBatch=batch;refreshBatch();
+        libraryTab=logs.length?'logs':'presets';filter='all';query='';
+        closeModal();dirty(false);setRoute('library');
+        if(await flush())toast('선택한 사본을 저장했어요.');
+      }catch(err){
+        if(submit.isConnected){$('pmImportError').textContent=err.message;count();}
+        else toast(err.message);
+      }
+    };
+  }
   function analyzeSource(source){if(!source.trim()||!/<[a-z][\s\S]*>/i.test(source))return toast('HTML 코드를 넣어 주세요.');maker=P.analyze(source);selectedNode=null;dirty();setRoute('maker');}
   async function loadImage(file){if(!/^image\/(png|jpeg|gif|webp)$/.test(file.type))return toast('PNG·JPEG·GIF·WebP 이미지를 선택해 주세요.');if(file.size>10*1024*1024)return toast('이미지는 10MB 이하로 넣어 주세요.');const reader=new FileReader();reader.onload=()=>{activeImage(current()).src=reader.result;dirty();render();};reader.onerror=()=>toast('이미지를 읽지 못했어요.');reader.readAsDataURL(file);}
   function help(syntax=false){modal(syntax?'익숙한 문법으로, 한 번에':'프리셋 제조기 사용법',`<div class="help-content">${syntax?'':`<p><b>1. 보관함</b><br>프리셋을 고르고 ‘로그 쓰기’를 누르세요. 작성한 로그는 별도로 저장돼요.</p><p><b>2. 내 HTML로 만들기</b><br>HTML을 가져와 미리보기의 제목·본문 등을 클릭하고 입력칸 역할을 지정하세요.</p><p><b>3. 로그 작성</b><br>원고를 통째로 붙여넣고 이미지·모양·프리셋 전용 설정을 조절하세요.</p>`}<pre>서술을 그대로 붙여넣으세요.\n\n&lt;&lt;세린&gt;&gt; "문이 열렸어."\n**카엘** "안으로 들어가자."\n\n*강조* · **굵게** · '속마음'\n&gt;&gt;"캐릭터 대사"\n&lt;&lt;"유저 대사"\n[C] 가운데 · [|] 가운데 · [&gt;] 오른쪽\n# 큰 제목 · #### 작은 제목\n&gt; 인용문\n[HR] · [HR2] · [HR3] · [GAP]\n[IMG https://example.com/photo.jpg @60 | 캡션]\n[IMG:https://example.com/photo.jpg:60]\n[FN:단어]주석[/FN]\n[접기 회상]\n접어서 보관할 내용\n[/접기]</pre><p class="muted">조각로그·로그 다이어리 개조판의 공통 입력 문법을 지원해요. 문법 표시는 각각 한 줄에 입력하세요. 지원하지 않는 문법은 원문으로 남아요.</p><p>화자가 없는 대사는 이름을 추측하지 않아요. 프리셋을 바꿔도 원고와 연결되지 않은 설정은 보존해요.</p><p class="muted">자동 저장은 이 브라우저 안에 저장돼요. 전체 백업이나 프로젝트 파일로도 보관해 주세요.</p></div>`);}
@@ -528,11 +821,27 @@
     case 'export-preset':download(state.presets.find(x=>x.id===id).name+'.lspreset',packageOf('preset',state.presets.find(x=>x.id===id)));break;
     case 'edit-preset':{const p=state.presets.find(x=>x.id===id);maker={original:p.original,html:p.html,fields:P.clone(p.fields),editingId:p.id};selectedNode=null;closeModal();setRoute('maker');break;}
     case 'export-library':if(libraryTab==='presets')download('프리셋-보관함.json',packageOf('presets',state.presets));else download('프리셋제조기-전체백업.json',packageOf('backup',state));break;
+    case 'undo-import':await undoImport();break;
+    case 'fold-drafts':foldedRecoveries=true;resumeBar.hidden=true;break;
+    case 'review-drafts':await showRecoveries();break;
+    case 'review-draft':await openRecovery(id,val);break;
+    case 'reload-latest':{
+      const ok=await flush();
+      if((!ok && draftRevision!==saveRevision)||pendingSave) return toast('먼저 이 탭의 전체 백업을 저장해 주세요.');
+      location.reload();break;
+    }
     case 'backup':download('프리셋제조기-전체백업-'+new Date().toISOString().slice(0,10)+'.json',packageOf('backup',state));toast('전체 백업을 내려받았어요.');break;
     case 'import':pickFile('.json,.lspreset,.lsproject',importFile);break;
     case 'export-project':download((l.title||'로그')+'.lsproject',packageOf('project',l));break;
     case 'log-menu':modal('로그 관리',`<div class="row">${button('로그 복제','duplicate-log',`data-id="${e(id)}"`)}${button('프로젝트 저장','export-log',`data-id="${e(id)}"`,'primary')}</div>`);break;
-    case 'duplicate-log':{const copy=P.clone(state.logs.find(x=>x.id===id));if(l.preset.design?.editor){copy.designStates||={};copy.designStates[l.preset.id]=P.clone(window.PMEditors.sceneData(l,l.scenes[i]));}copy.id=P.uid();copy.title+=' 사본';copy.updatedAt=Date.now();state.logs.unshift(copy);dirty();closeModal();render();break;}
+    case 'duplicate-log':{
+      const source=state.logs.find(log=>log.id===id);
+      if(!source) throw Error('복제할 로그를 찾지 못했어요.');
+      const copy=PMWorkshop.copyLog(source);
+      copy.title+=' 사본';
+      if(copy.simpleLog?.cover)copy.simpleLog.cover.title=copy.title;
+      state.logs.unshift(copy);dirty(false);closeModal();render();toast('선택한 로그를 복제했어요.');break;
+    }
     case 'export-log':{const log=state.logs.find(x=>x.id===id);download(log.title+'.lsproject',packageOf('project',log));break;}
     case 'editor-tab':editorTab=val;render();break;
     case 'device':device=val;$('previewFrame')?.classList.toggle('mobile',device==='mobile');document.querySelectorAll('[data-action="device"]').forEach(x=>x.classList.toggle('active',x.dataset.value===device));break;
@@ -588,7 +897,21 @@
     case 'accent':l.style.accent=val;l.styleOverrides={...l.styleOverrides,accent:true};dirty();render();break;
     case 'scene-style':l.scenes.find(s=>s.id===$('styleScene').value).style={size:Number($('sceneSize').value),ink:$('sceneInk').value};dirty();updatePreview();toast('선택 장면에 적용했어요.');break;
     case 'save-styled-preset':{const p=P.clone(l.preset);p.id=P.uid();p.name+=' · 내 모양';p.font=l.style.font;p.paper=l.style.paper;p.ink=l.style.ink;p.accent=l.style.accent;p.savedStyle=P.clone(l.style);p.savedStyleOverrides=P.clone(l.styleOverrides||{});state.presets.push(p);dirty();toast('새 프리셋으로 보관함에 저장했어요.');break;}
-    case 'plus':case 'publish':case 'quote':PMPlus.open({log:current(),logs:state.logs,save:dirty,render,toast,showStyle},a);break;
+    case 'pm-rich':{
+      const note=$('pmCopyReport');b.disabled=true;
+      note.textContent='공개 장면과 그림을 준비하고 있어요…';
+      try{await PMRich.copy(l,message=>{note.textContent=message;toast('일반 모드에 붙여 넣을 내용을 복사했어요.');});}
+      catch(error){note.textContent=error.message;}
+      finally{b.disabled=false;}
+      break;
+    }
+    case 'pm-transfer':PMWorkshop.chooseScenes(l,state,modal,({log,warnings,images})=>{
+      state.logs.unshift(log);currentId=log.id;imageSlot='main';mediaScene='';editorTab='content';mobilePreview=false;
+      closeModal();dirty();setRoute('editor');toast('새 사본을 만들었어요. 연결 그림 '+images+'장'+(warnings.length?' · '+warnings.join(' · '):''));
+    });break;
+    case 'pm-undo':stepHistory('undo');break;
+    case 'pm-redo':stepHistory('redo');break;
+    case 'pm-find':case 'plus':case 'publish':case 'quote':PMPlus.open({log:current(),logs:state.logs,save:dirty,render,toast,showStyle},a);break;
     case 'export-html':await exportHTML();break;
     case 'open-editor':case 'open-image-tool':{try{await navigator.clipboard.writeText($('exportCode').value);window.open(a==='open-editor'?'../arca-builder/':'../html-to-image/','_blank','noopener');toast('HTML을 복사했어요. 열린 도구의 HTML 입력칸에 붙여넣으세요.');}catch{toast('복사하지 못했어요. HTML 파일로 저장해서 기존 편집기에서 열어 주세요.');}break;}
     case 'download-html':download((l.title||'로그')+'.html',P.documentHTML(PlusRender.forDownload($('exportCode').value)),'text/html');break;
@@ -648,6 +971,15 @@
   document.addEventListener('paste',event=>{if(event.defaultPrevented||event.target.closest('#pm-plus,#lf-quote-studio')||route!=='editor'||editorTab!=='images'||$('simpleEditor'))return;const image=[...(event.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(image){event.preventDefault();loadImage(image);}});
   document.addEventListener('dragover',event=>{if(event.target.closest('#imageDrop'))event.preventDefault();});
   document.addEventListener('drop',event=>{if(event.target.closest('#imageDrop')){event.preventDefault();const file=event.dataTransfer.files[0];if(file)loadImage(file);}});
+  document.addEventListener('keydown',event=>{
+    if(route!=='editor'||event.isComposing||event.defaultPrevented||event.altKey||!(event.ctrlKey||event.metaKey)||
+      document.querySelector('dialog[open]')||$('simpleEditor')?.shadowRoot?.querySelector('#dlg:not([hidden]),dialog[open]'))return;
+    const key=event.key.toLowerCase(),node=event.composedPath()[0];
+    if(key==='k'){event.preventDefault();if(!event.repeat)app.querySelector('[data-action="pm-find"]')?.click();return;}
+    if((key!=='z'&&key!=='y')||node.isContentEditable||node.matches?.('textarea,input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button])'))return;
+    event.preventDefault();
+    if(!event.repeat)stepHistory(event.shiftKey||key==='y'?'redo':'undo');
+  });
   document.addEventListener('keydown',event=>{if(event.target.id==='imageDrop'&&['Enter',' '].includes(event.key)){event.preventDefault();pickFile('image/*',loadImage);}if((event.ctrlKey||event.metaKey)&&event.key==='s'){event.preventDefault();flush().then(ok=>{if(ok)toast('현재 작업을 저장했어요.');});}});
   window.addEventListener('hashchange',()=>{const next=location.hash.slice(1);if(['library','maker','editor'].includes(next)&&next!==route)setRoute(next);});
   window.addEventListener('resize',()=>{if(route==='library')document.querySelectorAll('[data-thumb]').forEach(f=>f.style.transform=`scale(${f.parentElement.clientWidth/640})`);});
@@ -658,8 +990,9 @@
     let recovered = false;
     try {
       state = await P.readStore();
+      baseline=revisionOf(state);
       try { await indexSavedImages(largeImages(state)); } catch { /* Full recovery still works. */ }
-      const restored = await restoreRecovery(state);
+      const restored = await resumeOwnEdit(state);
       recovered = restored !== state;
       state = restored;
     } catch (err) {
@@ -672,7 +1005,14 @@
     if(state.lastLogId){const log=state.logs.find(l=>l.id===state.lastLogId);if(log?.preset.design&&!log.designImages)log.designImages=P.createLog(log.preset).designImages;}
     const originalIndex=state.presets.findIndex(p=>p.id==='builtin-original-html');if(originalIndex>0&&!state.presetOrderCustomized)state.presets.unshift(state.presets.splice(originalIndex,1)[0]);
     maker=state.maker||null;currentId=state.lastLogId||'';const next=location.hash.slice(1);setRoute(['maker','editor'].includes(next)?next:'library');
-    if (recovered) flush();
+    if (recovered){dirty(false);flush();}
+    countRecoveries();
+    window.addEventListener('pageshow',countRecoveries);
+    let draftTimer;
+    window.addEventListener('storage',event=>{
+      if(!event.key?.startsWith(legacyKey))return;
+      clearTimeout(draftTimer);draftTimer=setTimeout(countRecoveries,800);
+    });
   }
   init();
 })();

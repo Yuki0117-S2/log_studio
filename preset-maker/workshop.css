@@ -1,0 +1,41 @@
+/* Follow the document editor's existing paper, rule and accent colors. */
+.pm-strip[hidden]{display:none}
+.pm-strip{background:var(--soft);border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px clamp(14px,3vw,48px);line-height:1.5;font-size:13px}
+.pm-strip span{flex:1;min-width:200px}
+.pm-strip button,.pm-picks button{padding:5px 10px;font-size:13px}
+#pmConflict{background:#fff2d9;color:#65421b}
+.pm-rail{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:5px}
+.pm-rail button{font-size:12px;line-height:1.45;color:var(--accent-ink);padding:3px 6px;font-weight:600;white-space:nowrap}
+.pm-rail button:not(:hover){background:transparent;border-color:var(--line)}
+.pm-rail button:disabled{color:var(--muted);opacity:.65}
+.pm-list{max-height:min(340px,42dvh);overflow:auto;border-block:1px solid var(--line);overscroll-behavior:contain;scrollbar-gutter:stable;margin:10px 0}
+.pm-picks,.pm-item{display:flex;align-items:center;gap:8px;line-height:1.5;margin:12px 0;flex-wrap:wrap}
+.pm-picks{font-size:13px}
+.pm-picks label{display:inline-flex;gap:5px;align-items:center}
+.pm-item{padding:10px 8px;margin:0;gap:12px;cursor:pointer}
+.pm-item+.pm-item{border-top:1px solid var(--line)}
+.pm-item:has(:checked){background:var(--soft)}
+.pm-item:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+.pm-item span{flex:1;min-width:0;overflow-wrap:anywhere}
+.pm-item :is(b,small){display:block}
+.pm-item small{color:var(--muted);font-size:12px;line-height:1.55}
+#dialog .pm-caution{color:#874723;overflow-wrap:anywhere;font-size:13px;white-space:pre-line}
+#dialog :is(.pm-item,.pm-picks) input[type=checkbox]{margin:0;accent-color:var(--accent);width:17px;height:17px;min-width:17px}
+#dialog .pm-picks span{margin-left:auto;font-variant-numeric:tabular-nums}
+#pmCopyReport{font-size:13px;margin:9px 0;overflow-wrap:anywhere;white-space:pre-line}
+#pmCopyReport:empty{display:none}
+@media(max-width:800px){
+  .pm-rail{gap:4px}
+  .pm-rail button{padding:4px 5px}
+  .pm-strip{gap:6px;font-size:12px}
+  .pm-strip span{min-width:130px}
+  .pm-item{gap:8px}
+}
+
+.work-titlebar>div:first-child{min-width:0;max-width:100%;overflow-wrap:anywhere}
+@media(min-width:901px){
+  .work-titlebar>div:first-child{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:15px;row-gap:2px;max-width:100%}
+  .work-titlebar .pm-rail{grid-column:1/-1}
+  .work-titlebar .work-actions{gap:5px}
+  .work-titlebar .work-actions button:not(.primary){padding:8px 9px}
+}

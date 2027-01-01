@@ -25,7 +25,7 @@ window.PM = (() => {
     ,['polaroid','우리의 앨범','폴라로이드 · 사진과 글','기록',"'Nanum Pen Script',cursive",'#faf5ed','#484034','#CCAA88',[field('caption','사진 아래 대사','text','같이 있어서 좋았어.'),field('signature','날짜 · 서명','text','2026.09.27'),field('frame','프레임 색','color','#ffffff'),field('tilt','기울기','select','-2',['-4','-2','0','2','4']),field('tape','테이프','checkbox',true)]]
     ,['cheki','체키 한 장','체키 · 기념 사진','기록',"'Gowun Batang',serif",'#f7f1f3','#3d3238','#BB6688',[field('caption','사진 아래 대사','text','오늘은 내가 먼저 찍자고 했다?'),field('signature','사인','text','유진 × 나'),field('date','날짜','text','26.09.27'),field('frame','프레임 색','color','#ffffff'),field('tilt','기울기','select','-2',['-4','-2','0','2','4']),field('tape','테이프','checkbox',true),field('sticker','하트 스티커','checkbox',true)]]
   ];
-  function seeds(){return specs.map((s,i)=>({id:'builtin-'+s[0],kind:s[0],name:s[1],description:s[2],category:s[3],font:s[4],paper:s[5],ink:s[6],accent:s[7],special:s[8],favorite:i===0||i===1||i===10,version:2,reference:window.REFERENCE_DESIGNS?.[i]?.html||'',createdAt:Date.now()})).map((p,i)=>window.PMDesign?window.PMDesign.enrich(p,i):p).concat(window.PMOriginal?[window.PMOriginal.preset()]:[],window.PMFolio.seeds(),window.PMSimple.preset());}
+  function seeds(){return specs.map((s,i)=>({id:'builtin-'+s[0],kind:s[0],name:s[1],description:s[2],category:s[3],font:s[4],paper:s[5],ink:s[6],accent:s[7],special:s[8],favorite:i===0||i===1||i===10,version:2,reference:window.REFERENCE_DESIGNS?.[i]?.html||'',createdAt:Date.now()})).map((p,i)=>window.PMDesign?window.PMDesign.enrich(p,i):p).concat(window.PMOriginal?[window.PMOriginal.preset()]:[],window.PMFolio.seeds(),window.PMSimple.preset(),window.PMEditions?.seeds()||[]);}
   function createLog(preset){
     const initial={id:uid(),title:'은빛 서리의 밤',subtitle:'제3화 · 북쪽 탑의 문지기',preset:clone(preset),scenes:[{id:uid(),title:'탑의 입구',body:sample,hidden:false}],values:Object.fromEntries((preset.special||[]).map(f=>[f.key,clone(f.default)])),custom:Object.fromEntries((preset.fields||[]).map(f=>[f.id,f.default||''])),style:{font:preset.font||"'Gowun Batang',serif",size:15,line:1.9,gap:16,padding:36,paper:preset.paper||'#ffffff',ink:preset.ink||'#38333c',accent:preset.accent||'#8888CC'},image:{src:'',width:100,ratio:'16/9',x:50,y:50},note:'',link:'',createdAt:Date.now(),updatedAt:Date.now(),history:[]};
     if(preset.kind==='simple-log')window.PMSimple.initialize(initial);
@@ -157,7 +157,41 @@ window.PM = (() => {
   }
   const sampleHTML='<article style="background:#1b2030;color:#ddd5c4;padding:36px;font-family:Georgia,serif;line-height:1.9;border:1px solid #CCAA88"><div style="font-size:11px;letter-spacing:3px;color:#CCAA88">RECORD · NO.03</div><h1 style="font-size:30px;color:#e8cf98">은빛 서리의 밤</h1><p data-role="subtitle" style="font-size:13px;opacity:.7">제3화 · 북쪽 탑의 문지기</p><section data-role="repeat"><h2 style="font-size:13px;color:#CCAA88">탑의 입구</h2><p>바람이 멎은 자리에 서리가 내려앉았다. 탑의 문은 반쯤 열린 채였다.</p></section><div style="margin-top:28px;border-top:1px solid #CCAA88;padding-top:12px;font-size:11px">✧ 이 밤을 오래 기억하기로 했다 ✧</div></article>';
   async function openStore(){return new Promise((resolve,reject)=>{const request=indexedDB.open('log-studio-preset-maker',1);request.onupgradeneeded=()=>request.result.createObjectStore('workspace');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
-  async function readStore(){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readonly'),r=tx.objectStore('workspace').get('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
-  async function writeStore(state){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite');tx.objectStore('workspace').put(clone(state),'state');tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};tx.onabort=()=>reject(tx.error||new Error('저장이 중단되었습니다.'));});}
-  return {esc,clone,uid,palette,seeds,createLog,render,parseBody,imageHTML,documentHTML,sanitize,analyze,describeField,fieldRoles,fieldNames,sampleHTML,url,openStore,readStore,writeStore,fontURL};
+  // A commit ID distinguishes two edits made in the same millisecond.
+  // savedAt also detects a write by an older page that retained our ID.
+  function storeVersion(record) {
+    return record ? String(record.pmCommit || 'legacy') + '/' + (Number(record.savedAt) || 0) : 'empty';
+  }
+  async function readStore(key='state'){
+    const db=await openStore();
+    try {
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('workspace','readonly'), store=tx.objectStore('workspace');
+        const r=key===null ? store.getAllKeys() : store.get(key);
+        tx.oncomplete=()=>resolve(r.result);
+        tx.onabort=()=>reject(tx.error||new Error('저장소를 읽지 못했어요.'));
+      });
+    } finally { db.close(); }
+  }
+  async function writeStore(snapshot, expected, owner){
+    if(!owner || !expected || !snapshot.pmCommit) throw Error('저장 버전을 확인해 주세요.');
+    const db=await openStore();
+    try {
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('workspace','readwrite'), store=tx.objectStore('workspace');
+        const r=store.get('state');
+        let conflict=false, failure;
+        r.onsuccess=()=>{
+          // Compare and write inside one transaction. Never race another tab between them.
+          try {
+            conflict=storeVersion(r.result)!==expected;
+            store.put(snapshot,conflict ? ['pm-draft',owner] : 'state');
+          } catch(err){failure=err;tx.abort();}
+        };
+        tx.oncomplete=()=>resolve({conflict});
+        tx.onabort=()=>reject(failure||tx.error||new Error('저장이 중단되었어요.'));
+      });
+    } finally { db.close(); }
+  }
+  return {esc,clone,uid,palette,seeds,createLog,render,parseBody,imageHTML,documentHTML,sanitize,analyze,describeField,fieldRoles,fieldNames,sampleHTML,url,openStore,readStore,writeStore,storeVersion,fontURL};
 })();

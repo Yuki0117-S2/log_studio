@@ -284,7 +284,7 @@ window.PlusRender = (() => {
       groups = new Map(),
       refs = new Map(),
       display = lineFormatter(x);
-    const allowed = opt.pick;
+    const allowed = opt.pick, hidden = opt.mediaToHide || PMWorkshop.hiddenURLs(l);
     for (const r of all) {
       let g = groups.get(r.s);
       if (!g) {
@@ -292,7 +292,7 @@ window.PlusRender = (() => {
         groups.set(r.s, g);
       }
       if (allowed && !allowed.has(r.key)) continue;
-      if (r.img && x.hidden?.includes(r.img)) continue;
+      if (r.img && hidden.has(r.img)) continue;
       const line = display(r);
       if (line === null) continue;
       let add = (t, kind = 'source') => {
@@ -357,9 +357,11 @@ window.PlusRender = (() => {
   function render(l, opt = {}) {
     const x = l.plus || {},
       pub = !!opt.publish;
-    const { scenes, refs } = project(l, rows(l), opt);
+    const hidden=PMWorkshop.hiddenURLs(l);
+    const { scenes, refs } = project(l, rows(l), {...opt,mediaToHide:hidden});
     if (!scenes.length) return '';
     const v = { ...l, scenes, primarySceneId: l.primarySceneId || l.scenes[0]?.id };
+    if (!mono(v) && hidden.size && hidden.has(String(v.image?.src || '').trim())) v.image = { ...v.image, src: '' };
     if (v.preset.design?.editor?.repeat && scenes.length === 1 && l.scenes.length > 1) {
       const s = scenes[0];
       if (!v.preset.design.editor.sharedTitle) v.title = s.title;
@@ -379,13 +381,25 @@ window.PlusRender = (() => {
     if (mono(v)) {
       v.simpleLog = PM.clone(l.simpleLog);
       PMSimple.enter(v);
+      // A tray picture may have a local original, an upload address and an icon address.
+      // Hiding it must also suppress copies used as CSS backgrounds or as a cover.
+      if(hidden.size){
+        for(const image of v.simpleLog.images||[]){
+          if([image.src,image.arca,image.iconArca].some(u=>u&&hidden.has(u))){
+            image.src=image.arca=image.iconArca='';image.pmSkip=true;
+          }
+        }
+        if(hidden.has(v.simpleLog.cover.img))v.simpleLog.cover.img='';
+        for(const item of v.simpleLog.logs)if(hidden.has(item.icon))item.icon='';
+      }
       if (opt.tail) {
         v.simpleLog.info = [];
         v.simpleLog.cover.img = '';
+        v.simpleLog.cover.pick = '';
         v.simpleLog.cover.lines = '';
       }
     }
-    const html = mono(v) && !pub ? PMSimple.forPreview(v) : core(v, pub);
+    const html = mono(v) && opt.rich ? PMSimple.rich(v) : mono(v) && !pub ? PMSimple.forPreview(v) : core(v, pub);
     const doc = parse(html),
       root = doc.body;
     if (mono(v)) {
@@ -432,7 +446,7 @@ window.PlusRender = (() => {
     const panel =
       'background-color:' + safeColor(paper, '#ffffff') + ';color:' + readable(paper, ink) + ';';
     for (const im of root.querySelectorAll('img')) {
-      if (x.hidden?.includes(im.getAttribute('src'))) {
+      if (hidden.has(im.getAttribute('src'))) {
         im.remove();
         continue;
       }
@@ -480,7 +494,7 @@ window.PlusRender = (() => {
       }
     }
     let b = x.banner;
-    if (!opt.tail && b?.enabled && !x.hidden?.includes(b.src) && valid(b.output || b.src)) {
+    if (!opt.tail && b?.enabled && !hidden.has(b.src) && !hidden.has(b.output) && valid(b.output || b.src)) {
       root.querySelectorAll('article').forEach((a) => (a.style.minHeight = '0'));
       let fig = doc.createElement('figure');
       fig.dataset.pmFocus = 'banner';
@@ -514,7 +528,7 @@ window.PlusRender = (() => {
               '<span data-pm-focus="person" data-field="' +
               i +
               '" style="display:inline-block;vertical-align:top;padding:6px 12px;max-width:100%">' +
-              (valid(p.src) && !x.hidden?.includes(p.src)
+              (valid(p.src) && !hidden.has(p.src)
                 ? '<img src="' +
                   e(p.src) +
                   '" style="display:block;width:74px;height:74px;object-fit:cover;border-radius:50%;margin:auto">'
@@ -566,7 +580,8 @@ window.PlusRender = (() => {
     }
     return doc.head.innerHTML + root.innerHTML;
   }
-  function main(l, publish = false) {
+  function main(l, publish = false, rich = false) {
+    if(rich)return render(l,{publish,rich:true});
     const x = l.plus;
     if (
       !x ||
@@ -582,7 +597,7 @@ window.PlusRender = (() => {
       )
     )
       return core(l, publish);
-    return render(l, { publish });
+    return render(l, { publish, rich });
   }
   // Resolve protocol-relative media only in the downloaded copy. A file:// page
   // cannot inherit https from the editor. Do not rewrite prose, links or code.

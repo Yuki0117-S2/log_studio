@@ -389,11 +389,12 @@ window.PMPlus = (() => {
       ['base','line','줄 간격','행간'],
       ['base','padding','안쪽 여백','패딩'],
     );
+    destinations.push(...PMWorkshop.destinations(l));
     let styleJump = '';
     function findSettings() {
       const terms = val('find').trim().toLowerCase().split(/\s+/);
       const results = destinations.map(([page,id,title,extra],i) => {
-        const label = page === 'base' ? '모양 · 편집창 닫고 이동' : names[page];
+        const label = page==='work'?'전용 설정 · 편집창 닫고 이동':page === 'base' ? '모양 · 편집창 닫고 이동' : names[page];
         const words = (label + ' ' + title + ' ' + extra).toLowerCase().replace(/\s+/g,'');
         return terms.every(q => words.includes(q)) ?
           '<button type="button" data-do="goto" data-v="'+i+'"><span>'+e(title)+'</span><small>'+e(label)+'</small></button>' : '';
@@ -414,6 +415,10 @@ window.PMPlus = (() => {
     }
     function jumpSetting(i) {
       const [page,id] = destinations[i];
+      if(page==='work'){
+        if(allowClose()){styleJump={field:id};dlg.close();}
+        return;
+      }
       if (page === 'base') {
         if (allowClose()) { styleJump = id; dlg.close(); }
         return;
@@ -2391,6 +2396,9 @@ window.PMPlus = (() => {
     }
     dlg.onkeydown = (ev) => {
       if (ev.isComposing || ev.defaultPrevented) return;
+      if(!locked && (ev.ctrlKey||ev.metaKey)&&!ev.altKey&&ev.key.toLowerCase()==='k'){
+        ev.preventDefault();showFinder(true);return;
+      }
       if (ev.key==='Tab' && !el('finder').hidden) {
         const stops=el('finder').querySelectorAll('input,button');
         const first=stops[0], last=stops[stops.length-1];
@@ -2544,6 +2552,7 @@ window.PMPlus = (() => {
     };
     panel();
     view();
+    if(start==='pm-find')showFinder(true);
   }
   return { open, pastePicture };
 })();
