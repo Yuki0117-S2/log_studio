@@ -9,7 +9,8 @@
   const specs=[
     ['design','board','▧','디자인 구역'],['design','triangle','▶','삼각형'],['design','line','―','선'],['design','playerDecor','◀▶','재생 버튼 장식'],['design','music','♫','음악'],['design','video','▷','동영상'],
     ['structure','hero','Aa','대문'],['structure','photoBackground','▧','사진 배경'],['structure','card','□','내용 구역'],['structure','fold','⌄','접기'],['structure','numberedFold','01','번호·두 줄 접기'],['structure','columns','▥','2열 카드'],
-    ['structure','responsiveCards','▥','반응형 카드'],['structure','threeCards','Ⅲ','3열 ↔ 1열 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
+    ['structure','responsiveCards','▥','반응형 카드'],['structure','twoCards','Ⅱ','2열 ↔ 1열 카드'],['structure','threeCards','Ⅲ','3열 ↔ 1열 카드'],['structure','choiceCards','⌄','선택형 접기 카드'],
+    ['structure','threeDoors','∩','가변 폭 세 문'],['structure','scoreChecks','✓','점수와 확인란'],['structure','stepDrawers','10','10단 서랍'],
     ['structure','webpCover','▧','움직이는 WebP 표지'],['structure','linkCard','↗','카드 전체 링크'],
     ['site','copyNote','¶','복사용 노트'],['site','optionNote','☑','옵션 조립 노트'],['site','firstMessage','✎','퍼메 선택기'],['site','widthNote','↔','창 너비별 노트 · PC'],
     ['site','scrollNote','↕','고정 제목 스크롤'],['site','progressBar','▰','진행 막대'],['site','hoverHint','◌','흐림 효과'],['site','anchorScene','⊹','자유 배치'],
@@ -60,6 +61,72 @@
     });
     return `<div style="${row}">\n  ${cards.join('\n  ')}\n</div>`;
   }
+  // Guide §8-1F. Let the content box decide how many cards fit. Never fix the text height.
+  const blockBase=`${font}box-sizing:border-box;max-width:100%;word-break:normal;word-wrap:break-word;`;
+  function twoCards(p){
+    const cell='display:inline-block;vertical-align:top;box-sizing:border-box;width:max(48%,min(99%,calc((520px - 100%) * 999)));margin:0 0.5% 10px;text-align:left;font-size:15px;line-height:1.7;';
+    const card=(accent,title,text)=>`<div style="${cell}padding:16px;border:1px solid ${p.border};border-top:4px solid ${accent};border-radius:12px;background:linear-gradient(135deg,${p.surface},${p.soft});">
+    <h3 style="margin:0 0 6px;font-size:17px;line-height:1.5;${ink(p.ink)}">${title}</h3>
+    <p style="margin:0;${ink(p.ink)}">${text}</p>
+  </div>`;
+    return `<div style="${blockBase}width:100%;margin:16px 0 6px;font-size:0;line-height:0;text-align:center;">
+  ${card(p.accent,'해안선 열차','바다가 보이는 창가에 앉아 등대를 찾아보세요.')}
+  ${card(p.second,'숲길 열차','소나무 숲을 지나면 작은 산책로가 나옵니다.')}
+</div>`;
+  }
+  // Guide §8-1H. Of the 24px reserved, use two 11px gaps and leave 2px for rounding.
+  function threeDoors(p){
+    const door=(accent,title,gift,last=false)=>`<details style="display:inline-block;vertical-align:top;box-sizing:border-box;width:min(96px,calc((100% - 24px) / 3));margin-right:${last?'0':'11px'};font-size:14px;line-height:1.6;text-align:center;">
+    <summary style="box-sizing:border-box;padding:32px 4px 12px;border-radius:48px 48px 6px 6px;border-bottom:4px solid ${accent};background:radial-gradient(circle at 50% 19px,${p.surface} 0 3px,transparent 3.5px),linear-gradient(${p.ink},${p.ink});color:#fff;text-shadow:none;font-weight:700;">${title}</summary>
+    <div style="margin-top:4px;padding:10px 4px;border:1px solid ${p.border};border-radius:6px;${paper(p.soft)}${ink(p.ink)}">${gift}</div>
+  </details>`;
+    return `<div style="${blockBase}width:312px;margin:18px auto;text-align:center;font-size:0;line-height:0;">
+  <p style="margin:0 0 12px;font-size:15px;line-height:1.65;">문을 열어 선물을 확인하세요.</p>
+  ${door(p.accent,'달의 문','은빛 열쇠')}${door(p.second,'별의 문','유리구슬')}${door(p.accent,'해의 문','금빛 깃털',true)}
+</div>`;
+  }
+  // The score is editable text. Each result opens below it in normal flow.
+  function scoreChecks(p){
+    const check=(title,body)=>`<details style="margin:8px 0 0;border:1px solid ${p.border};border-radius:10px;">
+    <summary style="padding:11px 14px;font-weight:700;${tint}border-radius:9px;">${title}</summary>
+    <p style="margin:0;padding:12px 14px;border-radius:0 0 9px 9px;${paper(p.surface)}${ink(p.ink)}">${body}</p>
+  </details>`;
+    return `<div style="${blockBase}width:420px;margin:18px auto;font-size:15px;line-height:1.7;text-align:left;">
+  <div style="padding:18px 12px;text-align:center;border-bottom:4px solid ${p.accent};border-radius:12px;${paper(p.ink)}color:#fff;text-shadow:none;">
+    <div style="font-size:14px;font-weight:700;">여행 점수</div>
+    <div style="margin-top:4px;font-size:32px;line-height:1.3;font-weight:800;">80점</div>
+  </div>
+  ${check('점수 내역','역 방문 50점 · 여행 기록 30점')}
+  ${check('다음 목표','마지막 역의 도장을 모으면 20점을 더 얻습니다.')}
+</div>`;
+  }
+  // Guide §6N-12. Nest the next drawer outside the padded content to keep its full width.
+  function stepDrawers(p){
+    const stops=[
+      ['승차권','낡은 승차권 뒷면에 작은 지도가 그려져 있다.'],
+      ['지도','붉은 선을 따라가니 창가 좌석에 별표가 있다.'],
+      ['창가 좌석','좌석 틈에 반으로 접은 엽서가 끼어 있다.'],
+      ['엽서','“터널을 지날 때 창문을 봐.”'],
+      ['터널','어두워진 유리창에 맞은편 선반이 비친다.'],
+      ['선반','파란 가방 손잡이에 이름표가 달려 있다.'],
+      ['이름표','이름 대신 종착역의 보관함 번호가 적혀 있다.'],
+      ['보관함','문을 열자 작은 종이 상자가 나온다.'],
+      ['종이 상자','상자 안에는 익숙한 글씨로 쓴 편지가 있다.'],
+      ['편지','“긴 여행이었지? 뒤를 돌아봐.” 웃으며 손을 흔드는 친구가 보인다.']
+    ];
+    const drawers=stops.reduceRight((next,[title,text],i)=>{
+      const n=String(i+1).padStart(2,'0'),accent=i%2?p.second:p.accent;
+      return `<details style="margin:0;padding:0;">
+  <summary style="margin-top:6px;padding:11px 14px;border-left:4px solid ${accent};border-radius:8px;${tint}font-weight:700;">${n} · ${title}</summary>
+  <div style="padding:12px 16px;border-radius:0 0 8px 8px;${paper(p.surface)}">
+    <div style="font-size:13px;font-weight:700;${ink(p.ink)}">${n} / ${stops.length}${next?'':' · 완료'}</div>
+    <p style="margin:4px 0 0;${ink(p.ink)}">${text}</p>
+  </div>
+  ${next}
+</details>`;
+    },'');
+    return `<div style="${blockBase}margin:16px 0;font-size:15px;line-height:1.7;text-align:left;">\n${drawers}\n</div>`;
+  }
   function siteBlock(type,p){
     const border=`border:1px solid ${p.border};border-radius:12px;`;
     const card=`margin:16px 0;padding:18px;${border}border-left:4px solid ${p.accent};line-height:1.75;${font}${tint}`;
@@ -103,6 +170,10 @@
   function make(type,palette='minimal') {
     if(type==='numberedFold')return window.ArcaEasy.foldBlock();
     const p=palettes[palette]||palettes.minimal;
+    if(type==='twoCards')return twoCards(p);
+    if(type==='threeDoors')return threeDoors(p);
+    if(type==='scoreChecks')return scoreChecks(p);
+    if(type==='stepDrawers')return stepDrawers(p);
     if(type==='threeCards')return cardRow(p,false,true);
     if(type==='responsiveCards'||type==='choiceCards')return cardRow(p,type==='choiceCards');
     const site=siteBlock(type,p);

@@ -625,7 +625,7 @@
   function applyPreset(id){const l=current(),p=state.presets.find(x=>x.id===id);if(!p)return;if(id===l.preset.id&&l.preset.version===p.version){closeModal();return;}if(l.preset.kind==='simple-log')window.PMSimple.leave(l);
     if(p.kind==='simple-log')window.PMSimple.enter(l,p);
     if(l.preset.kind==='simple-log' && p.kind!=='simple-log' && !l.image?.src && l.simpleLog){
-      const cover=PMWorkshop.coverURL(l.simpleLog,false)||PMWorkshop.coverURL(l.simpleLog,true);
+      const cover=PMEditionSettings.mainURL(l.simpleLog,l.preset.edition,false)||PMEditionSettings.mainURL(l.simpleLog,l.preset.edition,true);
       if(cover&&!PMWorkshop.hiddenURLs(l).has(cover))l.image.src=cover;
     }
     const upgrading=id===l.preset.id&&l.preset.version!==p.version;if(upgrading){const backup=P.clone(l);backup.id=P.uid();backup.title+=' · 이전 프리셋 백업';state.logs.unshift(backup);}const old={presetId:l.preset.id,name:l.preset.name,values:P.clone(l.values),custom:P.clone(l.custom),style:P.clone(l.style),styleOverrides:P.clone(l.styleOverrides||{}),designImages:P.clone(l.designImages||{})};l.orphaned=l.orphaned||[];const previous=upgrading?old:l.orphaned.find(x=>x.presetId===id);l.orphaned=l.orphaned.filter(x=>x.presetId!==id&&x.presetId!==old.presetId);l.orphaned.push(old);const fresh=P.createLog(p);imageSlot='main';mediaScene='';l.primarySceneId||=l.scenes[0].id;l.designImages={...(fresh.designImages||{}),...(previous?.designImages||{})};l.preset=fresh.preset;l.values={...fresh.values,...(previous?.values||{})};l.custom={...fresh.custom,...(previous?.custom||{})};l.style=previous?.style||fresh.style;l.styleOverrides=previous?.styleOverrides||{};closeModal();dirty();render();toast(upgrading?'새 형식을 적용하고 이전 로그는 백업 사본으로 보관했어요.':'내용을 보존하고 프리셋을 교체했어요.');}

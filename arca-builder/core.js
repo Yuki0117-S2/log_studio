@@ -166,6 +166,11 @@
   function isStoredPhoto(el){
     return el?.localName==='img'&&el.style.width==='0px'&&el.style.height==='0px'&&!!arcaPhoto(el.getAttribute('src'));
   }
+  // CSS23 H3/T8: controls and the source can be identical to the visible player.
+  function isStoredVideo(el){
+    const zero=axis=>/^0(?:\.0+)?(?:px)?$/i.test((el.style.getPropertyValue(axis)||el.getAttribute(axis)||'').trim());
+    return zero('width')&&zero('height');
+  }
   function mediaClasses(el){
     return [...el.classList].filter(c=>/^fr-[a-z0-9_-]+$/i.test(c)).join(' ');
   }
@@ -659,7 +664,7 @@
     };
     return moves(el.style.textShadow)&&moves(el.style.boxShadow)&&moves(rail.style.boxShadow)?title:null;
   }
-  function checkInteraction(el,rec,compat){
+  function checkInteraction(el,rec,compat,layeredSteps){
     if(el.localName==='span'&&el.style.textShadow){
       const title=switchMark(el);
       if(title)compat(rec,title.querySelector('br')?
@@ -667,11 +672,22 @@
         '그림자 스위치는 제목이 두 줄로 바뀌면 손잡이가 겹칠 수 있어요. 한 줄 높이와 아래 여백을 확인하세요.');
     }
     if(el.localName!=='details')return;
-    let depth=1;
-    for(let p=el.parentElement?.closest('details');p&&depth<=9;p=p.parentElement?.closest('details'))depth++;
-    if(depth===9)compat(rec,'9겹 접기는 PC 다크에서 첫 단계부터 체크가 다른 칸에 겹친 사례가 있어요. 단계 문구와 닫기 위치를 확인하세요.');
-    if(depth===1&&el.querySelector('details')&&[...el.querySelectorAll('[style]')].some(isFloatLayer))
-      compat(rec,'겹친 단계에서 가려진 문구까지 복사될 수 있어요. 복사할 결과는 별도 문단에 두고 평문으로 확인하세요.');
+    const outer=[];
+    for(let p=el.parentElement?.closest('details');p&&outer.length<9;p=p.parentElement?.closest('details'))outer.push(p);
+    // Document order lets the root index each layer once, even through layout wrappers.
+    if(!outer.length&&el.querySelector('details')){
+      let overlaps=false;
+      for(const layer of el.querySelectorAll('[style]')){
+        if(!isFloatLayer(layer))continue;
+        const step=layer.closest('details,summary');
+        if(step?.localName!=='details'||!step.querySelector('details'))continue;
+        layeredSteps.add(step);
+        overlaps=true;
+      }
+      if(overlaps)compat(rec,'겹친 단계에서 가려진 문구까지 복사될 수 있어요. 복사할 결과는 별도 문단에 두고 평문으로 확인하세요.');
+    }
+    if(outer.length===8&&outer.some(p=>layeredSteps.has(p)))
+      compat(rec,'9겹 접기에서 단계를 겹쳐 배치하면 PC 다크에서 체크가 다른 칸을 가릴 수 있어요. 체크와 단계명을 다른 줄에 두세요.');
   }
   function checkPhotoEffects(el,rec,src,compat,shared){
     if(shared&&el.localName!=='img'&&el.style.backgroundAttachment.split(',').some(v=>v.trim()==='fixed'))
@@ -710,30 +726,47 @@
       s.display==='inline-block'&&s.boxSizing==='border-box'&&s.width==='62px'&&s.height==='62px'&&
       s.borderRadius==='50%'&&staticWheels.has(value);
   }
-  // CSS20/21 C1. CSSOM alone collapses the original declaration order.
+  // CSS20/21 C1 and CSS23 K1 C4. Read the winning declarations in author order.
   function mixedFlex(el){
     const raw=el.getAttribute('style')||'';
-    if(!/flex-basis/i.test(raw)||!/(?:max|calc|clamp)\s*\(/i.test(raw))return false;
+    if(!/flex-basis/i.test(raw)||!/(?:max|calc|clamp|min)\s*\(/i.test(raw))return '';
     const probe=document.createElement('span').style;
-    let fixed=false,mixed=false,important=false;
+    let previous='',order='',important=false;
     mapDeclarations(raw,(name,part)=>{
       if(name!=='flex'&&name!=='flex-basis')return;
       probe.cssText=part;
       const value=probe.flexBasis,priority=!!probe.getPropertyPriority('flex-basis');
       if(!value||important&&!priority)return;
       important=priority;
-      if(name==='flex'){
-        fixed=/^[\d.]+px$/i.test(value);
-        mixed=false;
-      }else mixed=fixed&&/^(?:max|calc|clamp)\(/i.test(value);
+      const fixed=name==='flex'&&/^[\d.]+px$/i.test(value);
+      const calculated=name==='flex-basis'&&/^(?:max|calc|clamp|min)\(/i.test(value);
+      const current=fixed?'fixed':calculated?'calculated':'';
+      if(!current||current!==previous)order=current&&previous?current:'';
+      previous=current;
     });
-    return mixed;
+    return order;
+  }
+  // CSS22 B1/B2 and CSS23 K4. A width-dependent card alone is not a text switch.
+  function widthTextSide(el){
+    if(!el?.style?.fontSize?.includes('vw')||el.style.display==='none'||!el.textContent.trim())return 0;
+    function side(value){
+      const zeroFloor=/(?:max|clamp)\(\s*0(?:px)?\s*,/.test(value)||
+        (value.includes('max(')&&/,\s*0(?:px)?\s*\)/.test(value));
+      if(!zeroFloor||!/\dvw\b/.test(value))return 0;
+      // CSSOM can flatten (700px - 100vw) * 999. B2 subtracts the entire ramp.
+      const falling=/-\s*[\d.]+vw\b/.test(value);
+      const complement=/^calc\(\s*[\d.]+px\s*-\s*(?:max|min|clamp)\(/.test(value);
+      return falling!==complement?-1:1;
+    }
+    const direction=side(el.style.fontSize);
+    return direction&&side(el.style.height)===direction?direction:0;
   }
   function analyze(model,target='shared') {
     const shared=target!=='pc';
     const issues = [];
     let videoNotice=false;
-    const warnedRows=new WeakSet(),warnedFolds=new WeakSet();
+    const warnedRows={fixed:new WeakSet(),calculated:new WeakSet()};
+    const warnedFolds=new WeakSet(),pairedTexts=new WeakSet(),layeredSteps=new WeakSet();
     const photos=[],covers=[],hiddenPhotos=new Map(),photoIds=new Set(),imageLimits=new Map();
     const add = (r,level,message,kind) => issues.push({id:r?.id,offset:r?.start||0,level,message,line:model.lineAt(r?.start||0),...(kind?{kind}:{})});
     const compat=(r,message)=>add(r,'warn',message,'compat');
@@ -780,17 +813,21 @@
       if(tag==='video'||tag==='iframe'){
         const src=mediaUrl(el.getAttribute('src'));
         if(tag==='video'){
-          const fold=el.closest('details');
-          if(fold&&!warnedFolds.has(fold)){
-            warnedFolds.add(fold);
-            compat(rec,'접기를 닫아도 영상이 계속 재생될 수 있어요. 닫기 전에 일시정지하도록 접기 밖에서 안내하세요.');
+          if(isStoredVideo(el)){
+            if(el.hasAttribute('autoplay'))compat(rec,'0×0 보관용 영상에 자동 재생이 켜져 있어요. 숨긴 영상의 재생과 소리를 확인하세요.');
+          }else{
+            const fold=el.closest('details');
+            if(fold&&!warnedFolds.has(fold)){
+              warnedFolds.add(fold);
+              compat(rec,'접기를 닫아도 영상이 계속 재생될 수 있어요. 닫기 전에 일시정지하도록 접기 밖에서 안내하세요.');
+            }
+            if(!el.hasAttribute('controls'))add(rec,'warn','영상에 controls가 없어요. 게시 후 수동으로 재생할 수 있도록 재생 조작부를 켜세요.');
+            if(el.hasAttribute('autoplay'))add(rec,'warn','자동 재생은 보장되지 않아요. 재생 버튼으로 시작할 수 있게 안내하세요.');
+            if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙어 반복 재생될 수 있어요.');
+            if(!el.hasAttribute('muted'))add(rec,'warn','저장 후 muted가 다시 붙을 수 있어요. 소리가 필요하면 재생 후 음소거를 해제하도록 안내하세요.');
+            if(el.hasAttribute('poster'))add(rec,'warn','지정한 포스터 대신 첫 프레임이 보일 수 있어요. 필수 대표 그림은 영상 밖에도 넣으세요.');
+            if(shared&&!videoNotice){videoNotice=true;compat(rec,'앱에서는 전체 화면 버튼이 비활성화될 수 있어요. 본문 폭에서 자막을 확인하고 재생·음소거 해제 방법을 안내하세요.');}
           }
-          if(!el.hasAttribute('controls'))add(rec,'warn','영상에 controls가 없어요. 게시 후 수동으로 재생할 수 있도록 재생 조작부를 켜세요.');
-          if(el.hasAttribute('autoplay'))add(rec,'warn','자동 재생은 보장되지 않아요. 재생 버튼으로 시작할 수 있게 안내하세요.');
-          if(!el.hasAttribute('loop'))add(rec,'warn','저장 후 loop가 다시 붙어 반복 재생될 수 있어요.');
-          if(!el.hasAttribute('muted'))add(rec,'warn','저장 후 muted가 다시 붙을 수 있어요. 소리가 필요하면 재생 후 음소거를 해제하도록 안내하세요.');
-          if(el.hasAttribute('poster'))add(rec,'warn','지정한 포스터 대신 첫 프레임이 보일 수 있어요. 필수 대표 그림은 영상 밖에도 넣으세요.');
-          if(shared&&!videoNotice){videoNotice=true;compat(rec,'앱에서는 전체 화면 버튼이 비활성화될 수 있어요. 본문 폭에서 자막을 확인하고 재생·음소거 해제 방법을 안내하세요.');}
           if(src&&!/(^|\.)arca\.live$/i.test(new URL(src).hostname))add(rec,'warn','외부 MP4는 차단될 수 있어요. 같은 글에 영상을 올리고 전체 주소를 사용하세요.');
           const poster=el.getAttribute('poster');
           if(poster&&(!mediaUrl(poster)||expiryInfo(poster)?.expired))add(rec,'warn','대표 이미지 주소와 만료 시각을 확인하세요.');
@@ -810,14 +847,29 @@
       el.removeAttribute('data-arca-photo-box');
       el.removeAttribute('data-arca-note');
       el.removeAttribute('data-arca-pair');
-      if(shared&&el.parentElement&&!warnedRows.has(el.parentElement)&&mixedFlex(rec.el)){
-        warnedRows.add(el.parentElement);
-        compat(rec,'고정 flex 뒤에 계산한 flex-basis를 쓰면 앱에서 열 수가 달라진 사례가 있어요. 계산식을 flex 한 줄에 넣거나 세 속성을 각각 지정하세요.');
+      const parent=el.parentElement;
+      if(shared&&parent&&el.style.flexBasis&&layoutRule(el,'flex-basis')){
+        const order=mixedFlex(rec.el);
+        if(order&&!warnedRows[order].has(parent)){
+          warnedRows[order].add(parent);
+          compat(rec,order==='fixed'?
+            '계산한 flex-basis 뒤에 flex로 크기를 다시 고정한 예제에서 폰에 따라 첫 줄의 카드 수가 달랐어요. 원하는 기준을 한 번만 지정하세요.':
+            '고정 flex 뒤에 계산한 flex-basis를 쓰면 앱에서 열 수가 달라진 사례가 있어요. 계산식을 flex 한 줄에 넣거나 세 속성을 각각 지정하세요.');
+        }
+      }
+      const side=pairedTexts.has(el)?0:widthTextSide(el);
+      if(side){
+        let next=el.nextSibling;
+        while(next?.nodeType===3&&!next.textContent.trim())next=next.nextSibling;
+        if(widthTextSide(next)===-side){
+          pairedTexts.add(next);
+          compat(rec,'창 너비에 따라 한쪽 문구를 숨겨도 두 문구가 함께 복사될 수 있어요. 복사할 글은 한 번만 넣고 평문으로 붙여넣어 확인하세요.');
+        }
       }
       const authoredWrap=prepareLayout(el,rec,add);
       if(authoredWrap||(el.style.flexDirection&&el.style.flexWrap)||(el.style.alignContent&&el.style.justifyContent))layoutTargets.push(el);
       checkPersistence(el,tag,rec,add);
-      checkInteraction(el,rec,compat);
+      checkInteraction(el,rec,compat,layeredSteps);
       for(const a of [...el.attributes]) {
         const name=a.name.toLowerCase(),value=a.value;
         if(name===model.attr)continue;

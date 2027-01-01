@@ -352,6 +352,7 @@ window.PlusRender = (() => {
     return a > 0.179 ? '#000000' : '#ffffff';
   }
   function core(l, publish) {
+    if(publish && mono(l))return PMSimple.output(l,true);
     return publish && folio(l) ? PMFolio.render(l, true) : PM.render(l);
   }
   function render(l, opt = {}) {
@@ -380,20 +381,26 @@ window.PlusRender = (() => {
     }
     if (mono(v)) {
       v.simpleLog = PM.clone(l.simpleLog);
+      v.simpleLog.pmHidden = [...hidden];
       PMSimple.enter(v);
       // A tray picture may have a local original, an upload address and an icon address.
       // Hiding it must also suppress copies used as CSS backgrounds or as a cover.
       if(hidden.size){
         for(const image of v.simpleLog.images||[]){
-          if([image.src,image.arca,image.iconArca].some(u=>u&&hidden.has(u))){
+          if([image.src,image.arca,image.iconArca].some(u=>u&&hidden.has(String(u).trim()))){
             image.src=image.arca=image.iconArca='';image.pmSkip=true;
           }
         }
-        if(hidden.has(v.simpleLog.cover.img))v.simpleLog.cover.img='';
-        for(const item of v.simpleLog.logs)if(hidden.has(item.icon))item.icon='';
+        const withheld=u=>hidden.has(String(u||'').trim());
+        if(withheld(v.simpleLog.cover.img))v.simpleLog.cover.img='';
+        for(const ed of Object.values(v.simpleLog.editions||{})){
+          if(ed && withheld(ed.extraURL))ed.extraURL='';
+        }
+        for(const item of v.simpleLog.logs)if(withheld(item.icon))item.icon='';
       }
       if (opt.tail) {
         v.simpleLog.info = [];
+        v.simpleLog.pmNoCover = true;
         v.simpleLog.cover.img = '';
         v.simpleLog.cover.pick = '';
         v.simpleLog.cover.lines = '';

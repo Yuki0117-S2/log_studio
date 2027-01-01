@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f2efe8">
-<title>아카라이브 변환기 · 가이드 v8.3 · Log Studio</title>
+<title>아카라이브 변환기 · 가이드 v8.5 · Log Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%238888CC'/%3E%3Cpath d='M11 11h8v8h-8zm10 0h8v8h-8zM11 22h18v7H11z' fill='white'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -293,7 +293,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
 </header>
 
 <div class="wrap">
-<p class="lead">가이드 v8.3 · 아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
+<p class="lead">가이드 v8.5 · 아카라이브 HTML 모드에 바로 붙여넣을 이미지 배치·라운딩 표 코드를 만들어 줍니다.</p>
 <div class="target-row">
 <label for="productionTarget">제작 대상</label>
 <select id="productionTarget" aria-describedby="targetHint"><option value="shared" selected>PC 웹 + 공식 앱 공용</option><option value="pc">PC 웹 전용</option></select>
@@ -523,7 +523,8 @@ function safeTarget(t){t=(t||'').trim().toLowerCase();return (t==='_blank'||t===
 function isBlockedVideo(src){
   return /^(?:(?:https?:)?\/\/[^/?#]+|\.{1,2})?\/blocked\.mp4(?:[?#]|$)/i.test(src);
 }
-function isStoredImage(node){
+/* §12-56 H3·T8. 두 축에 직접 지정한 0만 구분한다. 같은 주소나 controls는 보관 여부를 뜻하지 않는다. */
+function isStoredMedia(node){
   function zero(axis){
     var value=node.style.getPropertyValue(axis)||node.getAttribute(axis)||'';
     return /^0(?:\.0+)?(?:px)?$/i.test(value.trim());
@@ -749,7 +750,7 @@ function readArt(doc){
   return info;
 }
 function parse(raw){
-  var out={items:[],emoticons:0,blocked:0,blockedVideo:0,stored:0,boxCount:0},text=(raw||'').trim();
+  var out={items:[],emoticons:0,blocked:0,blockedVideo:0,stored:0,storedVideos:0,boxCount:0},text=(raw||'').trim();
   if(!text)return out;
   var doc=new DOMParser().parseFromString(text,'text/html');
   /* 배경 단축형도 CSSOM으로 확인한다. 보관용 사진이나 배경 주소를 목록에 추가하지 않는다. */
@@ -806,7 +807,7 @@ function parse(raw){
   function addMedia(n){
       var tag=n.tagName.toLowerCase();
       if(tag==='img'&&/arca-emoticon/.test(n.className)){out.emoticons++;return;}
-      if(tag==='img'&&isStoredImage(n)){out.stored++;return;}
+      if(tag==='img'&&isStoredMedia(n)){out.stored++;return;}
       var rawSrc=(n.getAttribute('src')||'').trim(), hadSource=false, multiSource=false, src='';
       if(tag==='video'){
         var srcs=[].slice.call(n.querySelectorAll('source[src]')).map(function(s){return (s.getAttribute('src')||'').trim();}).filter(Boolean);
@@ -822,6 +823,7 @@ function parse(raw){
           if(okUrl){src=okUrl;break;}
         }
         if(!src){if(!cands.some(isBlockedVideo))out.blocked++;return;}
+        if(isStoredMedia(n)){out.storedVideos++;return;}
       }else{
         if(!rawSrc)return;
         src=safeMediaUrl(rawSrc,true);
@@ -859,12 +861,13 @@ function load(){
   if(omitted){
     notices.push(p.items.length?'일반 사진과 영상만 가져와요.':'배치할 일반 사진이나 영상이 없어요.');
     notices.push(omitted+'는 유지되지 않아요.');
-    if(p.hasFold&&p.items.length)notices.push('접힌 사진이 밖으로 나올 수 있어요.');
+    if(p.hasFold&&p.items.length)notices.push('접힌 사진이나 영상이 밖으로 나올 수 있어요.');
     notices.push('변환 결과로 원문 전체를 덮어쓰지 마세요.');
   }
   if(p.items.some(internalLink))notices.push('같은 글의 링크는 남지만 목적지 id는 옮겨지지 않아요.');
   if(p.blockedVideo)notices.push('차단 주소 /blocked.mp4 '+p.blockedVideo+'개를 건너뛰었어요. 정상 영상 주소가 있는지 확인하세요.');
   if(p.stored)notices.push('0×0 보관용 이미지 '+p.stored+'장은 제외했어요. 사진으로 배치하려면 주소만 넣어 주세요.');
+  if(p.storedVideos)notices.push('0×0 보관용 영상 '+p.storedVideos+'개는 제외했어요. 원문에 보관 태그를 남기세요. 따로 배치하려면 영상 주소만 넣어 주세요.');
   if(p.blocked)notices.push('허용되지 않는 주소 '+p.blocked+'개를 제외했어요.');
   if(!p.items.length){
     var why=notices.length?notices.join(' '):(p.emoticons?'아카콘만 있어요. 배치할 그림이 없어요.':'그림(img·video)을 찾지 못했어요. HTML 모드(<>)에서 복사했는지 확인해 주세요.');
@@ -894,11 +897,12 @@ function load(){
     it.hasBackground=!!p.hasBackground;
     it.hasBorderPhoto=!!p.hasBorderPhoto;
     it.hasStored=p.stored>0;
+    it.hasStoredVideo=p.storedVideos>0;
     var arr=prev.get(it.src), saved=arr&&arr.length?arr.shift():undefined;
     if(!saved)return;
     /* 주소만 같아도 다른 접기나 배경에서 읽은 설명이 섞일 수 있다.
        같은 입력을 다시 읽을 때만 해당 문맥의 수동 편집을 복원한다. */
-    if(!sameInput&&(it.hasBorderPhoto||saved.hasBorderPhoto||it.hasFold||it.hasBackground||it.hasStored||saved.hasFold||saved.hasBackground||saved.hasStored))return;
+    if(!sameInput&&(it.hasBorderPhoto||saved.hasBorderPhoto||it.hasFold||it.hasBackground||it.hasStored||it.hasStoredVideo||saved.hasFold||saved.hasBackground||saved.hasStored||saved.hasStoredVideo))return;
     if(!it.caption)it.caption=saved.caption||'';
     if(!$('append').checked){
       if(!it.section)it.section=saved.section||'';
@@ -1694,6 +1698,8 @@ function lint(m,n,grid,cellPct,surfaces,captionInk){
     }
     if(imgs.some(function(it){return it.hasStored;}))
       lines.push('0×0 보관용 이미지는 결과에서 제외했어요. 원래 글에서 해당 태그를 유지하세요.');
+    if(imgs.some(function(it){return it.hasStoredVideo;}))
+      lines.push('0×0 보관용 영상은 결과에서 제외했어요. 원래 글에서 해당 태그를 유지하세요.');
     if(vids){
       if($('useDetails').checked)lines.push('접기를 닫아도 영상이 계속 재생될 수 있어요. 닫기 전에 일시정지하도록 접기 밖에서 안내하세요.');
       lines.push('같은 글에 올린 영상을 사용하세요. 외부 영상은 차단될 수 있어요. 재생 버튼을 누르고 소리가 필요하면 음소거를 해제하세요.');

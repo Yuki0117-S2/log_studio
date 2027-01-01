@@ -1,4 +1,4 @@
-/* v8.3 §§1-10, 6L–6M, 8-1B. Only the published spans use host classes.
+/* v8.5 §§1-10, 6L–6M, 8-1B, 12-56. Only the published spans use host classes.
    The stylesheet below belongs exclusively to the builder's preview frame. */
 (() => {
   'use strict';
@@ -14,6 +14,26 @@
   const narrow='span.d-block.d-md-none',wide='span.d-none.d-md-block';
   const scrollParent='span.overflow-y-auto';
   const isBounded=v=>parseFloat(v)>0||/^(?:calc|clamp|min|max)\(/.test(v);
+  // CSS23 A0–A2. Before layout, only count explicit lines with a known line height.
+  const clipMessage='높이가 제한된 글이 overflow-hidden으로 잘릴 수 있어요. 폰에서 아래 글과 겹치지 않도록 높이 제한을 풀거나 접기로 나누세요.';
+  function clipsText(el,rendered=false){
+    if(!el.matches('span.overflow-hidden')||el.matches('.overflow-auto,.overflow-y-auto,.text-truncate')||
+       (el.matches('.text-nowrap')&&['clip','ellipsis'].includes(el.style.textOverflow))||
+       ![el.style.height,el.style.maxHeight].some(isBounded)||!el.textContent.trim()||
+       el.querySelector('.position-absolute,.overflow-hidden,.text-truncate'))return false;
+    if(rendered)return el.clientHeight>0&&el.scrollHeight>el.clientHeight+1;
+    if(!['block','inline-block'].includes(el.style.display)&&!el.matches('.d-block'))return false;
+    const px=value=>/^[\d.]+px$/.test(value)?parseFloat(value):NaN;
+    const limit=Math.min(...[el.style.height,el.style.maxHeight].map(px).filter(Number.isFinite));
+    if(!Number.isFinite(limit)||el.style.minHeight)return false;
+    const child=el.firstElementChild;
+    const body=child&&el.childElementCount===1&&child.textContent.trim()===el.textContent.trim()?child:el;
+    if(body.style.display==='none'||!body.querySelector('br')||body.querySelector(':not(br)'))return false;
+    const line=px(body.style.lineHeight||el.style.lineHeight);
+    const last=body.lastElementChild;
+    const tail=last.nextSibling?.textContent.trim()?1:0;
+    return (body.childElementCount+tail)*line>limit+1;
+  }
   // CSS15 C. Equal or increasing order values leave source order intact.
   function copyOrderRisk(root){
     for(const row of [root,...root.querySelectorAll('[style],span.d-flex,span.d-grid')]){
@@ -65,6 +85,7 @@
       if(!has('overflow-hidden')||!['clip','ellipsis'].includes(el.style.textOverflow))discard('text-nowrap');
       if(shared&&(has('text-truncate')||has('text-nowrap')))
         compat('앱에서는 말줄임이나 잘림이 풀려 여러 줄로 보일 수 있어요. 아래 내용과 겹치지 않는지 확인하세요.');
+      else if(shared&&has('overflow-hidden')&&clipsText(el))compat(clipMessage);
       if(!has('icon-link')||!has('icon-link-hover')||!el.querySelector(':scope > span.bi'))discard('icon-link','icon-link-hover');
       if(!parent?.matches('span.icon-link.icon-link-hover'))discard('bi');
       if(shared&&has('icon-link'))compat('앱에서는 터치해도 화살표가 움직이지 않을 수 있어요. 링크의 목적을 글자로도 알려 주세요.');
@@ -101,16 +122,23 @@
       if(!has('d-flex'))discard('flex-column','flex-md-row');
       if(!has('ratio'))discard('ratio-1x1','ratio-4x3','ratio-16x9','ratio-21x9');
       if(!has('spinner-border'))discard('spinner-border-sm');
-      else if(shared)compat('spinner-border로 만든 회전 바늘은 PC 웹에서 돌고 공식 앱에서는 멈췄어요. 일반 고리의 표시·회전은 별도로 확인하세요.');
+      else if(shared)compat('spinner-border 바늘과 굵은 고리는 PC 웹에서 돌았지만 폰에서는 관찰하는 동안 멈춰 보였어요. 앱에서도 상태를 알 수 있도록 글자를 함께 넣어 주세요.');
       if(!has('spinner-grow'))discard('spinner-grow-sm');
       if(!parent?.matches('span.progress'))discard('progress-bar');
       if(!has('progress-bar'))discard('progress-bar-striped','progress-bar-animated');
       if(!has('progress-bar-striped')&&!fade)discard('progress-bar-animated');
-      if(shared&&has('progress-bar-animated'))compat('진행 막대의 '+(fade?'밝기 변화는':'줄무늬 이동은')+' PC에서 확인했고 앱은 판정 보류예요. 진행 수치를 글자로도 넣어 주세요.');
+      if(shared&&has('progress-bar-animated'))compat('진행 막대의 '+(fade?'밝기 변화는':'줄무늬 이동은')+' PC에서 보였지만 폰에서는 관찰하는 동안 보이지 않았어요. 앱에서도 알 수 있도록 진행 수치를 글자로 넣어 주세요.');
       if(!has('emoticon')||!has('blur')||!parent?.closest('span.user-recent'))discard('emoticon','blur');
       if(shared&&has('blur')&&!parent.closest('span.user-recent').parentElement?.querySelector('details'))warn('터치 화면에서도 읽을 수 있도록 흐림 효과 옆에 접기를 추가하세요.');
     }
-    if(removed.length)warn('이 위치에서 지원하지 않는 클래스는 게시용 출력에서 제외돼요. '+removed.join(' '));
+    if(removed.length){
+      const tips=[];
+      if(removed.includes('w-100'))tips.push('폭을 채우려면 블록에 width:100%를 지정하세요.');
+      if(removed.includes('rounded-circle'))tips.push('원형은 가로와 세로를 맞추고 border-radius:50%를 지정하세요.');
+      if(removed.some(name=>/^(?:pe-auto|pe-none|z-[123])$/.test(name)))
+        tips.push('겹친 곳에서 눌리는 대상이 달라질 수 있어요.'+(el.closest('details')?' 겹치지 않는 곳에도 닫을 수 있는 제목을 남기세요.':''));
+      warn('이 위치에서 지원하지 않는 클래스는 게시용 출력에서 제외돼요. '+removed.join(' ')+(tips.length?' · '+tips.join(' '):''));
+    }
     if(kept.size)el.setAttribute('class',[...kept].join(' '));else el.removeAttribute('class');
   }
 
@@ -165,5 +193,5 @@
       'span.pe-none{pointer-events:none!important}span.user-recent:not(:hover) span.emoticon.blur{filter:blur(5px)}':
       'span.user-select-all,span.user-select-none{user-select:text!important}')+'</style>';
   }
-  window.ArcaSite={filter,preview};
+  window.ArcaSite={filter,preview,clipsText,clipMessage};
 })();

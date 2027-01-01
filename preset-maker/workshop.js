@@ -134,7 +134,7 @@ window.PMWorkshop=(()=>{
   function tagParts(tag){
     let key=tag.trim(),flags=[];
     for(let i=0;i<8;i++){
-      const m=/^(.*\S):(이미지|img|일반|창-?[\d.]*|왼쪽|가운데|오른쪽|\d{2,3})$/i.exec(key);
+      const m=/^(.*\S):(이미지|img|일반|창[+-]?\d{0,3}|왼쪽|가운데|오른쪽|\d{2,3})$/i.exec(key);
       if(!m || /^(?:https?:)?\/\/[^/]*$/.test(m[1]))break;
       flags.unshift(m[2]);key=m[1].trim();
     }
@@ -192,7 +192,13 @@ window.PMWorkshop=(()=>{
     const info=(d.info||[]).map(r=>({...r,k:string(r.k),v:string(r.v),sub:string(r.sub),d:check(string(r.d)),img:string(r.img)}));
     for(const r of info)if(r.img&&!names.has(r.img))warnings.push('정보 그림 없음 · '+r.img);
     const editions={};
-    for(const [id,values] of Object.entries(d.editions||{}))if(PMEditions.row(id)&&isMap(values))editions[id]={by:string(values.by),issue:string(values.issue),date:string(values.date)};
+    for(const [id,values] of Object.entries(d.editions||{}))if(PMEditions.row(id)&&isMap(values)){
+      const item=editions[id]=PMEditionSettings.normalize(id,values);
+      if(item.extraPick&&!names.has(item.extraPick))warnings.push('보조 그림 없음 · '+item.extraPick);
+      if(values.extraURL&&!item.extraURL)warnings.push('지원하지 않는 보조 그림 주소를 제외했어요.');
+    }
+    delete d.pmNoCover;
+    delete d.pmHidden;
     return {...d,images,logs,cover,info,editions,comment:check(string(d.comment)),style:isMap(d.style)?d.style:{},mobile:isMap(d.mobile)?d.mobile:{}};
   }
 
@@ -205,7 +211,7 @@ window.PMWorkshop=(()=>{
     if(!preset||!isMap(data))throw Error('지원하지 않는 양식이에요.');
     const log=P.createLog(preset);
     let s;
-    if(simple)s=PMSimple.normalize(simpleInput(P.clone(data),warnings));
+    if(simple)s=PMSimple.normalize({...simpleInput(P.clone(data),warnings),pmGimSimple:true});
     else{
       if(single?typeof data.log!=='string':!Array.isArray(data.logs)||!data.logs.every(row=>isMap(row)&&typeof row.body==='string'))throw Error('본문을 확인할 수 없어요.');
       s=log.simpleLog;
@@ -216,7 +222,12 @@ window.PMWorkshop=(()=>{
         if(!isMap(a))throw Error('그림 정보가 불완전해요.');
         const image=cleanImage({name:a.name,src:a.src,url:a.url,iconArca:a.iconArca},i,warnings);
         image.width=a.w?String(part(a.w,10,100,100)):'';
-        image.dname=string(a.speaker);image.border='auto';return image;
+        image.dname=string(a.speaker);image.border=(a.frame||a.border)?'on':'off';
+        image.pmFramed=a.framed===true;image.pmShift=part(a.shift??75,-100,100,75);
+        image.pmAlign=['left','center','right'].includes(a.align)?a.align:'';
+        image.pmExclude=a.exclude===true;
+        if(!single)image.crop={x:part(a.cx??50,0,100,50),y:part(a.cy??30,0,100,30),zoom:part(a.zoom??100,100,300,100)};
+        return image;
       });
       const byID=new Map(),byName=new Map(),originals=new Map(),taken=new Set();
       const explicit=new Set(raw.map(item=>string(item.name).trim()).filter(Boolean));
@@ -239,59 +250,25 @@ window.PMWorkshop=(()=>{
           const original=originals.get(item);
           if(single && ['left','right'].includes(original.align)&&!flags.some(x=>/^(왼쪽|가운데|오른쪽)$/.test(x)))flags.push(original.align==='left'?'왼쪽':'오른쪽');
           return item.name;
-        },true);
+        },id!=='netlog');
       }
       const author=string(single?data.t14:data.who),persona=string(single?data.t15:data.you);
       const title=string(single?data.mainTitle:data.title);
       const date=string(data.t0)||string(data.date)||string(data.recordDate);
       s.cover.title=title;
-      s.cover.lines=string(single?data.t1:data.poem||data.description);
-      s.cover.markL=data.metaOn===false?'':string(data.book||data.origin);s.cover.markR=string(data.num);
-      s.logsTitle=string(data.logsTitle)||s.logsTitle;
-      s.footText=string(data.footer||data.signoff);s.comment='';s.commentOn=false;
+      s.cover.lines=string(single?data.t1:id==='play'?'':data.poem);
+      s.cover.markL=data.metaOn===false||id==='post'&&data.stationery?'':string(data.book||data.origin);s.cover.markR=string(data.num);
+      if(typeof data.logsTitle==='string')s.logsTitle=data.logsTitle;
+      s.footText=string(data.footer||(id==='post'?'':data.signoff));s.comment='';s.commentOn=false;
       const people=data.showPeople!==false && data.peopleOn!==false;
-      const showInfo=data.showInfo!==false;
-      const showMeta=showInfo && data.metaOn!==false;
-      const fields=[];
-      function field(role,key,value,description=''){
-        if(!string(value)&&!string(description))return;
-        const sensitive=role==='model'||role==='prompt';
-        fields.push({k:string(key)||role,v:string(value),d:string(description),...(sensitive?{pmPrivate:true}:{})});
-      }
-      const credits=Array.isArray(data.rows)?data.rows.filter(isMap):null;
-      const enabled=key=>!credits||credits.some(r=>r.bind===key && r.enabled!==false);
-      if(single){
-        if(people){
-          field('character',data.t4,author,data.t7);field('persona',data.t6,persona,data.t8);
-        }
-        if(showMeta){
-          field('model',data.t12,data.t9);field('prompt',data.t13,data.t11);
-          for(const n of [1,2,3])if(string(data['key'+n]))field('info',data['key'+n],data['item'+n]);
-        }
-        s.infoTitle=string(data.infoLabel||data.t5)||'INFO';
-      }else if(showInfo && credits){
-        for(const r of credits){
-          if(r.enabled===false)continue;
-          const role=string(r.bind),possible=['who','you','model','prompt'].includes(role);
-          if(!people && (role==='who'||role==='you'))continue;
-          const alt=id==='netlog'&&data.follow===false&&({who:'creditWho',you:'creditYou'})[role];
-          const value=possible?(alt?data[alt]:data[role]):r.value;
-          field(role||'info',r.label,value,role==='who'?data.bio:role==='you'?data.story:'');
-        }
-      }else if(showInfo){
-        if(people){field('character','character',author,data.bio);field('persona','persona',persona,data.story);}
-        if(showMeta){field('model','model',data.model);field('prompt','prompt',data.prompt);}
-      }
-      s.info=fields;
-      if(fields.some(f=>f.d))s.infoLayout='zigzag';
-      if(!showInfo||!people||!showMeta||credits?.some(r=>r.enabled===false))
+      if(data.showInfo===false||!people||data.metaOn===false||Array.isArray(data.rows)&&data.rows.some(r=>r?.enabled===false))
         warnings.push('비공개로 설정한 정보는 표시하지 않아요.');
       const labels=s.editions[id];
-      labels.by=single?(id==='post'?(people?author:''):string(data.origin)):(showInfo&&people&&enabled('who')?author:'');
+      labels.by=single?(id==='post'?(people?author:''):string(data.origin)):'';
       labels.issue=id==='post'?(people?persona:''):string(data.filename||data.num);
       if(id!=='post' && data.metaOn===false)labels.by='';
       labels.date=data.showDate===false?'':date;
-      if(data.showCover===false){
+      if(single&&data.showCover===false){
         s.cover.lines=s.cover.markL=s.cover.markR='';
         labels.by=labels.issue=labels.date='';
       }
@@ -299,28 +276,70 @@ window.PMWorkshop=(()=>{
         title:string(l.title),date:string(l.date),body:convertBody(l.body),hidden:!!l.hidden,icon:''
       }));
       if(!s.logs.length)s.logs=[{title:'',body:'',date:'',icon:''}];
-      const arts=single?[{src:data.src,url:data.url,x:data.x,y:data.y,zoom:data.photoZoom}]:Array.isArray(data.art)?data.art:[];
-      if(id==='post'&&(data.stampLocal||data.stampURL))arts.push({src:data.stampLocal,url:data.stampURL});
-      const coverIndex=id==='netlog'&&data.artChoice==='alt'?1:0;
+      const arts=data.showCover===false?[]:single?[{src:data.src,url:data.url,x:data.x,y:data.y,zoom:data.photoZoom}]:Array.isArray(data.art)?data.art:[];
+      if(data.showCover!==false&&id==='post'&&(data.stampLocal||data.stampURL))arts.push({src:data.stampLocal,url:data.stampURL});
+      // Hiding the record sleeve does not disable an explicitly selected profile photo.
+      if(id==='play'&&data.showCover===false&&data.showPhoto===true&&people&&Array.isArray(data.art)){
+        const profileArt=data.art[data.reuse===false?2:0];
+        const usesShared=(Array.isArray(data.roster)?data.roster:[0,1]).some(n=>{
+          if(!Number.isSafeInteger(n)||n<0)return false;
+          const [name,sub,k]=n===0?['who','job','bio']:n===1?['you','role','story']:['actor'+n,'subtitle'+n,'intro'+n];
+          return data[k+'Enabled']!==false&&data[k+'Photo']===''&&[name,sub,k].some(key=>string(data[key]).trim());
+        });
+        if(profileArt&&usesShared)arts[2]=profileArt;
+      }
+      const artNames=[];
       arts.forEach((art,i)=>{
         if(!isMap(art)||(!art.src&&!art.url))return;
         const name=uniqueName(id==='post'&&i===1?'우표':'표지'+(i+1),s.images);
         const image=cleanImage({name,src:art.src,url:art.url},i,warnings);
         if(!image.src&&!image.arca)return;
-        s.images.push(image);
-        if(i===coverIndex && data.showCover!==false){
+        s.images.push(image);artNames[i]=name;
+        if(i===0){
           s.cover.pick=name;s.cover.img='';
           s.cover.x=part(art.x,0,100,50);s.cover.y=part(art.y,0,100,50);s.cover.zoom=part(art.zoom,100,300,100);
         }
       });
+      const ed=s.editions[id]=PMEditionSettings.fromGIM(id,data,artNames,labels);
+      if(id==='play'&&data.video&&!ed.video)warnings.push('형식이 맞지 않는 영상 주소는 연결하지 않았어요.');
+      if(data.showCover===false){
+        if(id==='play'&&artNames[2])ed.mem.reuse=false;
+        if(id==='post')ed.origin='';
+        if('extraPick' in ed)ed.extraPick=ed.extraURL='';
+      }
+      if(id==='post'&&data.metaOn===false&&!data.stationery)ed.origin='';
+      if(id==='post'&&ed.stationery&&ed.recordDate&&data.showCover!==false&&date&&!ed.date)ed.written=date;
+      const addPortrait=(file,url,base)=>{
+        if(!file&&!url)return '';
+        const image=cleanImage({name:uniqueName(base,s.images),src:file,url},s.images.length,warnings);
+        if(!image.src&&!image.arca)return '';
+        s.images.push(image);return image.name;
+      };
+      PMMemorialUI.importFields(id,data,s,ed,artNames,name=>byName.get(name)?.name||'',addPortrait,convertBody);
+      const validColor=v=>typeof v==='string'&&/^#[\da-f]{6}$/i.test(v);
+      if(validColor(data.paper))s.style.paperA=s.style.paperB=data.paper;
+      if(validColor(data.bodyInk)&&data.bodyMode!=='auto')s.style.ink=data.bodyInk;
+      else if(single&&validColor(data.ink))s.style.ink=data.ink;
+      else if(!single&&validColor(data.blue))s.style.ink=data.blue;
+      if(data.clearBody===true)s.style.bgMode='none';
+      const family=single?data.bodyFont:data.font;
+      const fonts=['serif','krSans','nanum','nanumGothic','nanumSquare','nanumRound','suit','nexon','iropke'];
+      s.style.textFont=fonts.includes(family)?family:'pretendard';
+      if(!single)s.style.headingFont=s.style.coverFont=s.style.textFont;
+      if(data.gap!=null)s.style.ps=part(data.gap,0,28,14);
+      if(data.separate===true){
+        s.mobile||={};
+        if(+data.ms)s.mobile['style.fs']=part(data.ms,11,30,s.style.fs);
+        if(data.mobileGap!=null)s.mobile['style.ps']=part(data.mobileGap,0,28,s.style.ps);
+      }
       const tint=string(single?data.spot||data.ink:data.blue||data.barStart);
       if(/^#[\da-f]{6}$/i.test(tint))s.style.acc=tint;
       if(+data.fs)s.style.fs=part(data.fs,11,30,15);
       if(+data.lh)s.style.lh=part(+data.lh*10,12,30,19);
       s.rep=Array.isArray(data.rules)?data.rules.filter(isMap).map(v=>({from:string(v.a),to:string(v.b)})):[];
       if(!s.rep.length)s.rep=[{from:'',to:''}];
-      warnings.push('원고·대표 그림·기본 정보 중심의 변환이에요. 원본 꾸밈·음악·전용 설정은 일부 생략돼요.');
-      if(s.rep.some(r=>r.from))warnings.push('치환 규칙은 원문에 적용하지 않고 보관해요.');
+      warnings.push('표지·꾸밈을 07 형식으로 옮겼어요. 글꼴과 줄바꿈, 이미지 구도는 미리보기에서 확인하세요.');
+      if(s.rep.some(r=>r.from))warnings.push('치환 규칙을 보관했어요. 원문은 그대로 두고 출력에 적용해요.');
     }
     s.logs.forEach(l=>{delete l.pmScene;});
     PMSimple.sync(log,s);
@@ -520,17 +539,46 @@ window.PMWorkshop=(()=>{
           scene.body+=(scene.body?'\n':'')+'[IMG:'+photo.src+']';
         }
       }
-      if(s)s.logs.push({pmScene:scene.id,pmAliases,title:scene.title,body:scene.body,hidden:scene.hidden,date:row?.date||'',icon:hidden.has(row?.icon)?'':safeURL(row?.icon,true)});
+      const iconItem=s&&row?.pmIcon&&origin.images.find(im=>im.name===row.pmIcon);
+      if(s)s.logs.push({pmScene:scene.id,pmAliases,pmIcon:iconItem?place(iconItem):'',open:row?.open===true,title:scene.title,body:scene.body,hidden:scene.hidden,date:row?.date||'',icon:hidden.has(row?.icon)?'':safeURL(row?.icon,true)});
       picked.push(scene);
     }
     into.scenes.push(...picked);
     if(!options.append)into.primarySceneId=picked[0].id;
     if(options.cover){
-      const cover=origin?.cover, image=cover?.pick&&origin.images.find(im=>im.name===cover.pick);
-      const address=image&&!allowed(image)?'':origin?(coverURL(origin,false)||coverURL(origin,true)):safeURL(source.image?.src,true);
+      const cover=origin?.cover,id=source.preset.edition,art=origin&&PMEditionSettings.normalize(id,origin.editions?.[id]);
+      const alt=id==='netlog'&&art?.artChoice==='alt';
+      const slot=alt?art.extraPick:cover?.pick;
+      const image=slot&&origin.images.find(im=>im.name===slot);
+      const address=image&&!allowed(image)?'':origin?(PMEditionSettings.mainURL(origin,id,false)||PMEditionSettings.mainURL(origin,id,true)):safeURL(source.image?.src,true);
       if(s && cover){
-        s.cover={...P.clone(cover),title:into.title,pick:image?place(image):'',img:image||hidden.has(address)?'':address};
+        const show=address&&!hidden.has(address);
+        s.cover={...P.clone(cover),title:into.title,pick:show&&image?place(image):'',img:show&&!image?address:''};
         delete s.cover.iwSrc;
+        if(alt)Object.assign(s.cover,{x:art.extraX,y:art.extraY,zoom:Math.min(300,art.extraZoom)});
+        if(art&&into.preset.edition===id){
+          if(alt){
+            // Preserve the selected slot only. Do not copy a dormant cover or disc.
+            s.cover.pick=s.cover.img='';
+          }
+          const needs=PMEditionSettings.usesExtra(id,art);
+          const item=needs&&art.extraPick&&origin.images.find(im=>im.name===art.extraPick);
+          if('extraURL' in art){
+            art.extraURL=needs&&!art.extraPick&&!hidden.has(art.extraURL)?art.extraURL:'';
+            art.extraPick=item?place(item):'';
+          }
+          if(id==='play'&&!art.showMusic)art.video='';
+          if(art.mem?.sharedPic){
+            const portrait=options.info&&origin.images.find(im=>im.name===art.mem.sharedPic);
+            art.mem.sharedPic=portrait?place(portrait):'';
+          }
+          if(art.description)art.description=options.info?moveBody(art.description):'';
+          if(!options.info){
+            art.by=art.issue=art.date='';
+            if(id==='post')art.origin=art.written=art.signoff='';
+          }
+          s.editions||={};s.editions[id]=art;
+        }
       }else if(address&&!hidden.has(address)){
         if(s){s.cover.img=address;s.cover.pick='';}
         else if(into.image?.src && into.image.src!==address){
@@ -591,7 +639,8 @@ window.PMWorkshop=(()=>{
       byId('pmSceneCount').textContent=chosen.size+'개 선택';byId('pmMake').disabled=!chosen.size;
       byId('pmTakeInfo').disabled=!simple||source.preset.kind!=='simple-log';
       byId('pmTakePrompt').disabled=!simple&&!PMFolio.isFolio(preset.kind);
-      byId('pmSceneNote').textContent=(append?'합본은 대상 로그 전체를 복제해요. 표지를 선택하면 합본의 표지를 바꿔요. ':'')+
+      const sameEdition=simple&&source.preset.edition&&source.preset.edition===preset.edition;
+      byId('pmSceneNote').textContent=(sameEdition?'표지 선택 시 표지 꾸밈과 사용 중인 보조 그림, 연결된 영상도 함께 옮겨요. ':'')+(append?'합본은 대상 로그 전체를 복제해요. 표지를 선택하면 합본의 표지를 바꿔요. ':'')+
         (simple?'정보와 모델·프롬프트는 선택 사항이에요.': '일반 프리셋은 주소가 없는 파일 그림을 원고에 직접 포함해요. 표지 칸이 사용 중이면 복사한 장면 앞에 그림을 넣어요.');
     }
     target.onchange=update;byId('pmScenes').onchange=update;
@@ -623,6 +672,12 @@ window.PMWorkshop=(()=>{
       ['importBtn',['데이터 가져오기','GIM-ALL JSON 백업 복원']],['commentOn',['코멘트 칸','후기 댓글']],
       ['fs',['본문 글자 크기','글씨 폰트']],['lh',['본문 줄 간격','행간']],['ps',['문단 간격','여백']],
     ]);
+    for(const [key,title,extra] of [
+      ['angle','장식 기울기','픽셀 각도 Y2K'],['ornament','장식 모양','픽셀 Y2K 겹별 겹하트 날개 궤도 유성 지구본 헤일로 위성 링'],
+      ['layout','표시 방식','사진 글자 제목 메인 비주얼 타이포그래피'],['stampStyle','우표 칸','우표 사진 보관함'],
+      ['cardMode','엽서 구성','한 장 두 장'],['same','재킷 그림을 CD에도 사용','같은 사진 앨범'],
+      ['video','YouTube 동영상 주소','음악 유튜브 링크 영상']
+    ])if(key!=='ornament'||log.preset.edition==='netlog')choices.set('pmEd-'+key,[title,extra]);
     // Read static form labels only. Never index values, raw prose or addresses.
     for(const node of root.querySelectorAll('[data-page] [data-k][id]')){
       if(choices.has(node.id))continue;
@@ -647,6 +702,17 @@ window.PMWorkshop=(()=>{
         el.dataset.bind==='values.'+id||el.dataset.listText===id||el.dataset.key===id);
     }
     if(!node)return false;
+    if(root&&node.closest('.pmEdition')){
+      const gates={ownDisc:'same',marked:'ornament',hearts:'ornament',stars:'ornament',auxPhoto:'artChoice',
+        customFrame:'aspect',lettering:'layout',clip:'layout',over:'layout',novaPhoto:'layout',postPhoto:'cardMode',oneCard:'cardMode',
+        twoCards:'cardMode',ownStamp:'stampStyle',stampPhoto:'stampStyle',letter:'stationery',customDivider:'dividerType'};
+      let gate;
+      while((gate=node.closest('[data-ed-when][hidden]'))){
+        const choice=root.getElementById('pmEd-'+gates[gate.dataset.edWhen]);
+        if(!choice||gate.contains(choice))break;
+        node=choice;
+      }
+    }
     for(let p=node.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
     node.focus({preventScroll:true});node.scrollIntoView({block:'center',inline:'nearest'});
     node.animate?.([{outline:'3px solid #887cc8',outlineOffset:'4px'},{outline:'3px solid transparent',outlineOffset:'1px'}],{duration:1450});

@@ -186,7 +186,7 @@
       requestAnimationFrame(()=>{
         pendingLayout=false;if(boundVersion!==frameVersion)return;
         measureFrame();
-        if(width===360&&productionTarget==='shared')checkMobileOverflow(doc);
+        if(productionTarget==='shared')checkPreviewOverflow(doc);
       });
     };
     frameObserver?.disconnect();frameObserver=new doc.defaultView.ResizeObserver(checkLayout);frameObserver.observe(doc.body);
@@ -230,7 +230,7 @@
     }catch(err){toast(err.message);}finally{droppingImage=false;}
   }
   function measureFrame(){const doc=frame.contentDocument;if(!doc)return;frameHeight=Math.max(180,Math.ceil(doc.body.getBoundingClientRect().height),doc.body.scrollHeight);frame.style.height=frameHeight+'px';layoutFrame();}
-  function checkMobileOverflow(doc){
+  function checkPreviewOverflow(doc){
     const viewport=doc.documentElement.clientWidth;
     if(!viewport)return;
     const problems=new Map();
@@ -241,13 +241,15 @@
       if(rec)problems.set(rec,Math.max(problems.get(rec)||0,Math.ceil(amount)));
     }
     const extent=rect=>Math.max(0,-rect.left,rect.right-viewport);
-    for(const el of doc.body.querySelectorAll('*')){
-      if(el.checkVisibility?.()===false)continue;
-      let hiddenByFold=false;
+    function visibleInPreview(el){
+      if(el.checkVisibility?.()===false)return false;
       for(let fold=el.parentElement.closest('details:not([open])');fold;fold=fold.parentElement.closest('details:not([open])')){
-        if(!fold.querySelector(':scope > summary')?.contains(el)){hiddenByFold=true;break;}
+        if(!fold.querySelector(':scope > summary')?.contains(el))return false;
       }
-      if(hiddenByFold)continue;
+      return true;
+    }
+    if(width===360)for(const el of doc.body.querySelectorAll('*')){
+      if(!visibleInPreview(el))continue;
       const rect=el.getBoundingClientRect();
       if(!rect.width&&!rect.height)continue;
       const beyond=extent(rect);
@@ -262,8 +264,17 @@
       }
     }
     const issues=[...problems].map(([rec,px])=>({id:rec.id,offset:rec.start,line:model.lineAt(rec.start),level:'warn',mobileOverflow:px,message:`모바일 ${viewport}px 화면을 가로로 ${px}px 넘어요. 이 요소의 너비와 좌우 여백을 확인하세요.`}));
+    // A paragraph can wrap after loading a font or opening a fold. Keep one warning per box.
+    const site=window.ArcaSite;
+    const staticClips=new Set(analysis.issues.filter(x=>!x.mobileOverflow&&x.message===site.clipMessage).map(x=>x.id));
+    for(const el of doc.querySelectorAll('span.overflow-hidden')){
+      const rec=model.byId.get(el.getAttribute(model.attr));
+      if(!rec||staticClips.has(rec.id)||!visibleInPreview(el)||!site.clipsText(el,true))continue;
+      issues.push({id:rec.id,offset:rec.start,line:model.lineAt(rec.start),level:'warn',kind:'compat',
+        mobileOverflow:el.scrollHeight-el.clientHeight,message:site.clipMessage});
+    }
     const previous=analysis.issues.filter(issue=>issue.mobileOverflow);
-    if(issues.length===previous.length&&issues.every((issue,i)=>issue.id===previous[i].id&&issue.mobileOverflow===previous[i].mobileOverflow))return;
+    if(issues.length===previous.length&&issues.every((issue,i)=>issue.id===previous[i].id&&issue.mobileOverflow===previous[i].mobileOverflow&&issue.kind===previous[i].kind))return;
     analysis.issues=analysis.issues.filter(issue=>!issue.mobileOverflow).concat(issues);
     analysis.warnings=analysis.issues.filter(issue=>issue.level==='warn').length;
     renderIssues();
@@ -1024,7 +1035,7 @@
     analysis=C.analyze(model,productionTarget);
     analysis.issues.push(...liveIssues);
     analysis.warnings+=liveIssues.length;
-    if(frameReady&&width===360&&productionTarget==='shared')checkMobileOverflow(frame.contentDocument);
+    if(frameReady&&productionTarget==='shared')checkPreviewOverflow(frame.contentDocument);
     renderIssues();
     if(selected?.tag==='video')renderInspector();
     scheduleSave();
